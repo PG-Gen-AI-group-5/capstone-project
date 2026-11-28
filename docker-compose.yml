@@ -1,0 +1,33 @@
+# Dashboard by default:  VERTEX_KEY_FILE=/abs/path/key.json docker compose up dashboard
+# Pipeline on demand:     docker compose run --rm pipeline
+# The key mount is read-only and only needed for pages and commands that make new LLM calls.
+
+services:
+  dashboard:
+    build: .
+    image: swing-intel:latest
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/vertex-key.json
+    volumes:
+      - ./data:/app/data
+      - ./report:/app/report
+      - ${VERTEX_KEY_FILE:?set VERTEX_KEY_FILE to your service-account JSON path}:/secrets/vertex-key.json:ro
+    restart: unless-stopped
+
+  pipeline:
+    build: .
+    image: swing-intel:latest
+    profiles: ["pipeline"]
+    env_file:
+      - .env
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /secrets/vertex-key.json
+    volumes:
+      - ./data:/app/data
+      - ./report:/app/report
+      - ${VERTEX_KEY_FILE:?set VERTEX_KEY_FILE to your service-account JSON path}:/secrets/vertex-key.json:ro
+    command: ["python", "-m", "src.run", "--help"]

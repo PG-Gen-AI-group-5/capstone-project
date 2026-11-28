@@ -183,3 +183,58 @@ regime:
   vix_band_period: [2016-01-01, 2022-12-31]   # VIX cut-points fitted on train only
   vix_quantiles: [0.3333333, 0.6666667]       # terciles
   vix_labels: [low, mid, high]
+
+# Walk-forward trade backtest (src/backtest, tasks 16.8 and 17). Costs are for NSE equity delivery.
+backtest:
+  capital: 1000000                 # INR
+  risk_per_trade: 0.01             # fraction of equity lost if the stop is hit
+  max_positions: 10
+  max_position_pct: 0.20           # largest position as a fraction of equity
+  costs:                           # fractions of the order value unless noted
+    brokerage_per_order: 20        # INR per order, or brokerage_max_pct of the order value if lower
+    brokerage_max_pct: 0.001
+    stt: 0.001                     # buy and sell
+    exchange_txn: 0.0000297        # NSE transaction charge, buy and sell
+    sebi_fee: 0.000001             # Rs 10 per crore, buy and sell
+    stamp_duty: 0.00015            # buy only
+    gst: 0.18                      # on brokerage + exchange charge + SEBI fee
+    dp_charge_per_sell: 15.93      # INR per sell order (already includes GST)
+  signals:                         # rules that turn baseline forecasts into trades (16.8)
+    p_up_threshold: tuned          # chosen on validation by src.backtest.signals.tune_threshold
+    stop_atr: 1.5                  # stop = stop_atr * atr14_pct below the entry
+    target_atr: 3.0
+    max_hold_days: 5               # trading days including the entry day
+    horizon: 5                     # forecast horizon used for the signal
+    min_trades: 50                 # tuning ignores thresholds with fewer trades on validation
+
+# ---------------------------------------------------------------- agents (LLM)
+
+llm:
+  provider: vertex                 # Google Vertex AI; key file path in .env (GOOGLE_APPLICATION_CREDENTIALS)
+  location: global
+  training_cutoff: 2025-01-31      # Gemini 2.5 documented knowledge cutoff; agents are scored only after it
+  models:                          # agent -> model
+    default: gemini-2.5-flash-lite
+    forecaster: gemini-2.5-flash
+  temperature: 0
+  max_retries: 3
+  timeout_sec: 90
+  concurrency: 16                  # parallel LLM calls in the historical runner
+  budget_inr: 1400                 # hard cap on new (uncached) spend, all runs together
+  usd_inr: 88
+  price_per_m_tokens_usd:          # input, output
+    gemini-2.5-flash-lite: [0.10, 0.40]
+    gemini-2.5-flash: [0.30, 2.50]
+    gemini-embedding-001: [0.15, 0.0]
+
+agents:
+  prompt_version: v1
+  windows:                         # all after the LLM training cutoff
+    calibration: [2025-02-01, 2025-06-30]    # fit confidence calibration, check prompts
+    test: [2025-07-01, null]                 # scored once (task 18.4)
+  every_nth_day: 2                 # decision days: every 2nd trading day (LLM cost)
+  max_picks_per_day: 3             # Planner picks at most this many setups per day
+  max_revisions: 2                 # Critic revise loop
+  evidence_days: 60                # look-back for announcements
+  min_reward_risk: 1.5
+  overconfidence_cap: 0.75         # Critic flags confidence above this unless calibrated

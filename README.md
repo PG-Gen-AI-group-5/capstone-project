@@ -1,70 +1,248 @@
 # Agentic Swing-Trade Intelligence for NSE Stocks
 
-Capstone project: a multi-agent system that produces explainable 3–10 day swing-trade plans for Nifty 50 stocks.
+A multi-agent system that produces explainable 3–10 day swing-trade plans for Nifty 50 stocks.
+Seven agents read only what was public before the forecast time, and every plan carries its evidence, citations and a Critic verdict.
+The plans are compared with ARIMA, LSTM, TFT and simple baselines in a walk-forward backtest that charges Indian trading costs.
 
-- Work plan: [WORK_PLAN.md](WORK_PLAN.md)
-- Data sources, storage and the download tracker: [docs/DATA_COLLECTION.md](docs/DATA_COLLECTION.md)
-- Code structure, pipeline stages and interfaces: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Prompt templates for EDA, model training and pipeline work with a coding agent: [docs/PROMPTS.md](docs/PROMPTS.md)
-- Project rules for coding agents: [AGENTS.md](AGENTS.md)
+Architecture and interfaces: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Data sources and known gaps: [docs/DATA_COLLECTION.md](docs/DATA_COLLECTION.md).
+Tasks and open items: [WORK_PLAN.md](WORK_PLAN.md).
 
-## Setup
+## 1. Team
 
-```
-py -3.11 -m venv .venv            # Python 3.10 or newer
-.venv\Scripts\activate
-pip install -e ".[dev]"
-copy .env.example .env            # then add your FRED API key
-```
+| Member | Role | Owns |
+| --- | --- | --- |
+| Sruthi Narayanan | Data engineering | `src/ingest`, `src/store`, `src/catalysts`, data-quality checks |
+| Mridul Shan | Retrieval | `src/retrieval`, `src/memory`, the Retriever agent |
+| Reventh Noel | Analysis and forecasting | setups, Bull and Bear agents, Forecaster, `TradePlan` |
+| Rudresh Narwal | Modelling and evaluation | `src/models`, `src/backtest`, `src/evaluation`, Critic agent |
+| Jithu Tagore | Lead, agent architecture | `src/graph`, `src/tracing`, Planner and Exit Monitor, Docker, CI |
+| Guru Raghavendran | Dashboard and report | `src/dashboard`, explanation study, `report/` |
 
-## Data collection
+## 2. Prerequisites
 
-```
-python -m src.ingest init         # tracker database + NSE trading calendar
-python -m src.ingest universe     # stock list from NSE (then review aliases by hand)
-python -m src.ingest pilot        # every source for 5 stocks, June 2024
-python -m src.ingest status       # progress per source
-python -m src.ingest review       # what needs checking
-```
+- Python 3.11 and about 2 GB of free disk (the virtual environment, torch, the derived tables).
+- Docker, only if you want to run the dashboard or pipeline in a container.
+- For new agent days: a Google Cloud project with Vertex AI enabled and a service-account JSON key.
+  Cached runs, the backtest, the evaluation and the dashboard work without it.
+- For data collection only: a free FRED API key. The collected tables are already in git, so you do not need one to run the pipeline.
 
-Full backfill of one source, for example prices since 2016:
-
-```
-python -m src.ingest plan --source nse_bhavcopy --from 2016-01-01
-python -m src.ingest run  --source nse_bhavcopy
-```
-
-`python -m src.ingest --help` lists every command.
-
-### Shared data
-
-The clean tables are in git, so you don't need to download anything to start working:
-
-| In git | What it is |
-| --- | --- |
-| `data/lake/` | Clean Parquet tables (prices, index, announcements, results, insider trades, macro, ...) |
-| `data/ingest.sqlite` | Download tracker: what was collected, what failed, what was reviewed (`status`, `review`) |
-| `data/logs/` | Logs of the collection runs |
-| `data/manual/` | Hand-made files (stock list, RBI decisions, special trading days) |
-
-After pulling, run `python -m src.ingest views` once to create the DuckDB views for your machine.
-
-Raw downloads (`data/raw/`, about 570 MB) stay on the machine that ran the collection; they are only needed to re-parse after a parser fix. **One person runs the collection and commits `data/`**, so the tracker database never gets conflicting edits.
-
-## Models
+## 3. Install
 
 ```
-pip install -e ".[dev,models,notebooks]"
-python -m src.models prepare                 # adjusted prices, features, labels -> data/derived/
-python -m src.models train --model all       # walk-forward over the validation year 2023
-python -m src.models evaluate                # metrics for every model
+git clone <repo-url> afanc
+cd afanc
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -e ".[all]"
+cp .env.example .env                 # Windows: copy .env.example .env
 ```
 
-Models: `base_rate`, `ma_crossover`, `hist_vol`, `arima`, `lstm`, `tft`. Notebooks in `notebooks/models/` (10 → 15) explain each step and load saved forecasts instead of retraining. Figures and metric tables go to `report/figures/models/`. Test-period (2024+) forecasts need `--period test --freeze` and are made once, by task 16.9.
-
-## Tests
+Then put your own values in `.env` (it is git-ignored; no secret goes into any other file):
 
 ```
+FRED_API_KEY=                        # free key, only for data collection
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/outside/the/repo/vertex-key.json
+```
+
+`GOOGLE_APPLICATION_CREDENTIALS` is the path to your service-account key, kept outside the repository.
+
+## 4. Code flow
+
+```
+ ingest ──► data/lake (Parquet) ──► DuckDB views ──► src.store: adjusted prices, as_of readers
+                                                     │
+   ┌─────────┬────────────┬────────────┬─────────────┼──────────┬───────────┬───────────┐
+             ▼            ▼            ▼                        ▼           ▼
+         features      labels      catalysts                retrieval    memory
+             │            │            │                        │           │
+             └─────┬──────┘            │                        │           │
+                   ▼                   │                        │           │
+  models: baselines, ARIMA,
+  LSTM, TFT ──► forecasts ─────────────┴────────────────────────┴───────────┴───────────┤
+                   │                                                                    ▼
+                                 agents, LangGraph: Planner → Retriever → Bull ‖ Bear
+                                 → rebuttal → Forecaster → Critic ⟲ (max 2 revisions)
+                                 → Exit Monitor → trade plans + traces
+                   ▼                                                                    │
+        signals ─────► backtest (Indian costs) ◄────────────────────────────────────────┘
+                                        │ trades, equity curve
+                                        ▼
+                            evaluation ──► report/figures/eval
+                                        │
+                                        ▼
+                            dashboard (reads data/derived, data/runs)
+```
+
+Each stage writes Parquet to `data/derived/` (or a run folder) with a manifest, so stages can be built, checked and re-run on their own.
+
+**The time rule.** The forecast for trading day `d` is made at 08:30 IST on `d`, and the trade is entered at the 09:15 open of `d`.
+A record may inform that decision only if it was public before the forecast: `published_at < as_of`, or `known_from <= as_of` for macro values.
+Prices therefore end at the close of `d−1`, because the bhavcopy is published at 18:00 IST.
+The agents use an LLM with a documented January 2025 training cutoff, so they are scored only on windows that start after it (calibration February–June 2025, test July 2025 onwards).
+
+## 5. Steps to run
+
+Run from the repository root with the virtual environment active. Later steps read what earlier steps wrote.
+
+```
+# 1. DuckDB views over data/lake/ -> data/market.duckdb (once after cloning; they store absolute paths)
+python -m src.ingest views
+
+# 2. prices_adj, features_daily, labels, calendar -> data/derived/
+python -m src.models prepare
+
+# 3. six price models, walk-forward over the 2023 validation year ->
+#    data/models/<model>/validation/ (weights, manifest) and data/derived/forecasts/<model>/validation.parquet
+python -m src.models train --model all
+
+# 4. the test-period freeze, run once; forecasts/<model>/test.parquet. Refused without --freeze
+python -m src.models train --model all --period test --freeze
+
+# 5. event memory -> data/derived/events/ (no command-line entry point exists)
+python -c "from src.config import Config; from src.memory.events import build; print(build(Config.load()))"
+
+# 6. embeddings -> data/vector/; needs the Vertex key, about Rs 5. Without it search falls back to BM25 + recency
+python -m src.retrieval build
+
+# 7. one day, all seven agents: prints the plans, writes data/runs/daily/traces.jsonl. Needs the Vertex key
+python -m src.run day --date 2025-07-15
+
+# 8. every second trading day of a window, resumable -> data/runs/<run_id>/ (section 8)
+python -m src.run range --window calibration --run-id agents_calib     # 1 Feb - 30 Jun 2025
+python -m src.run range --window test --run-id agents_test             # 1 Jul 2025 - latest data
+
+# 9. Exit Monitor on the filled trades, then the backtest: signals, trades, equity, metrics.json in the run folder
+python -m src.run backtest --run-id agents_test
+
+# 10. baseline backtests, same decision days: data/runs/baseline_<name>/ and report/figures/eval/
+python -m src.evaluation.compare
+
+# 11. calibration, ablations, hidden-name gap, explanation checks, main table -> report/figures/eval/
+python -m src.evaluation.agent_eval
+
+# 12. spend so far, per agent and model
+python -m src.run usage
+
+# 13. dashboard on http://localhost:8501 (reads data/ and report/figures/eval/ only)
+streamlit run src/dashboard/app.py
+
+# 14. tests and lint
 pytest
 ruff check src tests
 ```
+
+`python -m src.evaluation.agent_eval` skips a part with a message when its run is missing, so it is safe to run before the agents have finished.
+
+Ablations. `full`, `no_critic` and `price_only` need no new LLM calls: they are read from `agents_test` and `baseline_setups_only`. The others are separate runs on the same stocks and days:
+
+```
+python -m src.run range --run-id abl_no_evidence --ablation no_evidence \
+    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
+python -m src.run range --run-id abl_no_memory --ablation no_memory \
+    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
+python -m src.run range --run-id abl_single_analyst --ablation single_analyst \
+    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
+python -m src.run range --run-id abl_masked --ablation masked \
+    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
+```
+
+`--picks-from` uses the same stocks and days as the full run; `--window` and `--start/--end` are not combined, because a window replaces the dates.
+Step 10 tunes the baseline threshold on 2023 only and trades on the agents' decision days, so baselines and agents buy on the same days.
+
+## 6. Module guide
+
+| Package / file | What it does | Key files |
+| --- | --- | --- |
+| `src/ingest/` | Downloads NSE, FRED and GDELT data, tracks every task, builds the DuckDB views | `__main__.py`, `sources.py`, `runner.py`, `tracker.py`, `views.py` |
+| `src/store/` | Store layer: corporate-action-adjusted prices, Parquet readers, `as_of` readers | `adjust.py`, `db.py`, `pit.py` |
+| `src/features/` | Indicators, market regime, swing setups, ATR stop and target, feature table | `indicators.py`, `regime.py`, `setups.py`, `build.py` |
+| `src/labels/` | Forward return, direction and volatility labels; period splits | `labels.py`, `splits.py` |
+| `src/catalysts/` | Scheduled events during a hold: results, F&O expiry, RBI, Union Budget | `calendar.py` |
+| `src/retrieval/` | Hybrid BM25 + embedding search over announcements, citation check, vector index | `search.py`, `__main__.py` |
+| `src/memory/` | Event memory: how the stock reacted to similar past announcements | `events.py` |
+| `src/models/` | Baselines, ARIMA, LSTM, TFT, walk-forward runner and model registry | `base.py`, `walkforward.py`, `baselines.py`, `arima.py`, `lstm.py`, `tft.py`, `__main__.py` |
+| `src/llm/` | Vertex Gemini client: disk cache, cost log, budget cap, versioned prompts | `client.py`, `prompts/<agent>/v1.md` |
+| `src/agents/` | The seven agents and the shared `Desk` they read data through | `planner.py`, `retriever.py`, `analysts.py`, `forecaster.py`, `critic.py`, `exit_monitor.py`, `desk.py` |
+| `src/graph/` | LangGraph day and stock graphs: fan-out per stock, debate, Critic revise loop | `build.py` |
+| `src/tracing/` | One JSON line per agent step and LLM call, replayable per plan | `writer.py` |
+| `src/backtest/` | Signals, Indian costs, fills and exits, position sizing, trade journal, equity curve | `signals.py`, `costs.py`, `engine.py` |
+| `src/evaluation/` | Direction and volatility metrics, bootstrap intervals, trading metrics, comparison, ablation and explanation checks | `metrics.py`, `bootstrap.py`, `trading.py`, `compare.py`, `agent_eval.py` |
+| `src/analysis/` | Helpers for the EDA notebooks (event study, returns, inventory, macro, plots) | `event_study.py`, `returns.py`, `plots.py` |
+| `src/dashboard/` | Streamlit pages and read-only data access | `app.py`, `data.py` |
+| `src/run.py` | Agent runs: `day`, `range`, `backtest`, `usage` | |
+| `src/config.py` | Settings from `config.yaml`, secrets from `.env`, project paths | |
+| `src/contracts.py` | Pydantic objects passed between agents; every LLM output is validated against them | |
+
+## 7. Data
+
+In git, so a clone runs without downloading anything:
+
+| Path | Contents |
+| --- | --- |
+| `data/lake/` | Clean Parquet tables: daily prices, index, announcements and their text, results, board meetings, insider trades, pledges, shareholding, FII/DII, macro, news |
+| `data/manual/` | Hand-made CSVs: Nifty 50 universe, RBI decisions, special trading days |
+| `data/ingest.sqlite`, `data/logs/` | Download tracker and collection logs |
+
+Produced by the commands above, git-ignored: `data/raw/` (raw downloads), `data/derived/` (stage tables), `data/models/` (trained folds), `data/vector/` (embeddings), `data/cache/` (LLM responses), `data/runs/` (agent runs and backtests), `data/market.duckdb`.
+
+Dataset link: `<DATASET_LINK>` — a zipped copy of `data/derived/` and `data/runs/` (every stage table, model forecast and agent run used in the report), plus a snapshot of `data/lake/`.
+
+## 8. Outputs
+
+`data/runs/<run_id>/` (agent runs):
+
+| File | Contents |
+| --- | --- |
+| `results.jsonl` | One line per analysed stock: plan, evidence, debate, forecast, verdict |
+| `plans.parquet` | One row per plan with direction, levels, confidence, citations, verdict, Critic flags |
+| `traces.jsonl` | Every prompt, output, tool use and verdict step |
+| `signals.parquet`, `trades.parquet`, `equity.parquet` | Backtest inputs, trade journal, daily equity |
+| `metrics.json` | Trading metrics with bootstrap intervals |
+| `_manifest.json`, `collect.json` | Run settings (window, ablation, prompt version, config hash, git commit) and row counts |
+
+`data/runs/baseline_<name>/` hold the same backtest files for the baselines and benchmarks.
+
+`report/figures/eval/`: `main_results.csv`, `baselines_test.csv`, `direction_test.csv`, `ablation.csv`, `calibration.csv`, `calibration_summary.csv`, `calibration.png`, `hidden_name.csv`, `explain_checks.csv`, `explain_summary.csv`, `rating_sheet.csv` (with `rating_rubric.md`), `equity_curves.png`.
+Notebooks 10–15 write the model figures to `report/figures/models/`.
+
+## 9. LLM cost control
+
+- Models: `gemini-2.5-flash-lite` for the Planner, Retriever, Bull, Bear and the Critic review; `gemini-2.5-flash` for the Forecaster (thinking off). Set in `config.yaml` under `llm.models`.
+- Every response is cached on disk in `data/cache/llm.sqlite`, keyed by model, prompt, schema and temperature. A repeated call is free, so re-runs, the dashboard and the what-if page cost nothing.
+- A hard cap of ₹1,400 (`llm.budget_inr`) is checked before every call; the client raises instead of spending past it.
+- Volume is limited in `config.yaml`: at most 3 picks per day (`agents.max_picks_per_day`), every second trading day (`agents.every_nth_day`), 16 parallel calls.
+- `python -m src.run usage` prints spend per agent and model, cached versus new calls, and the remaining budget.
+
+## 10. Docker
+
+```
+docker compose build
+docker compose up -d dashboard        # http://localhost:8501
+docker compose run --rm pipeline      # python -m src.run --help in the same image
+```
+
+Add the key file path to `.env` (or put it before the command) so the read-only mount resolves:
+
+```
+VERTEX_KEY_FILE=/absolute/path/outside/the/repo/vertex-key.json
+```
+
+`docker compose` refuses to start without it. The dashboard itself reads only `data/` and `report/`; the key is needed for pages and commands that make new LLM calls. `./data` and `./report` are mounted read-write so runs and figures appear on the host.
+
+## 11. Tests and checks
+
+```
+pytest                 # offline tests on small synthetic data, built in tests/conftest.py
+ruff check src tests
+```
+
+The tests cover the price adjustment, point-in-time readers (a record planted after `as_of` must never be returned), features and labels, every model, the backtest costs and fills, the agent nodes and each Critic rule, evaluation, the CLI and the dashboard loaders. No test calls an LLM; `tests/` mirrors `src/`.
+
+## 12. Known limitations
+
+- Survivorship bias: the universe is the current Nifty 50 list, applied to the whole history.
+- No GDELT news history and no FII/DII history; results announcements have dates but no numbers, so the event memory of past reactions replaces a results surprise.
+- The agent test window is about 16 months, so bootstrap intervals are wide.
+- The LLM may know facts after its documented January 2025 cutoff. The hidden-name test (company name and dates masked) measures the effect; it is reported, not assumed away.
+- The backtest is long-only; bearish calls are scored for direction only, because cash-market shorts cannot be held overnight.
