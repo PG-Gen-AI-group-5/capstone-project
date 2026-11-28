@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -107,6 +108,73 @@ def test_run_range_refuses_a_start_before_the_llm_cutoff(cfg):
         runmod.run_range(cfg, "r1", "2025-01-01", "2025-01-31")
 
 
+def test_cutoff_guard_uses_the_override_model_cutoff(cfg):
+    with pytest.raises(ValueError, match="2026-03-31"):
+        runmod.run_range(cfg, "r1", "2026-03-15", "2026-04-30", model="gemini-3.7-flash")
+
+
+def test_cutoff_guard_passes_after_the_override_model_cutoff(cfg, monkeypatch):
+    class DummyDesk:
+        def __init__(self, *args, **kwargs):
+            self.version = "v1"
+            self.days = pd.date_range("2026-03-02", "2026-05-29", freq="B")
+            self.llm = SimpleNamespace(usage=lambda: {"spent_inr": 0.0})
+
+    monkeypatch.setattr(runmod, "Desk", DummyDesk)
+    monkeypatch.setattr(runmod, "run_day", lambda desk, d, graph, write=None: [
+        {"trade_date": d, "n_setups": 0, "plan_id": None}])
+    monkeypatch.setattr("src.graph.build.day_graph", lambda desk, picks=None: None)
+
+    folder = runmod.run_range(cfg, "r1", "2026-04-01", "2026-04-30", model="gemini-3.7-flash",
+                              log=lambda *args: None)
+    manifest = json.loads((folder / "_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["models"] == {"default": "gemini-3.7-flash", "forecaster": "gemini-3.7-flash"}
+    assert manifest["llm_training_cutoff"] == "2026-03-31"
+
+
+def test_resume_refuses_a_manifest_from_another_model(cfg):
+    folder = runmod.run_dir(cfg, "r1")
+    folder.mkdir(parents=True)
+    (folder / "_manifest.json").write_text(json.dumps({
+        "ablation": "full", "picks_from": None,
+        "models": {"default": "gemini-3.7-flash", "forecaster": "gemini-3.7-flash"}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="models="):
+        runmod.run_range(cfg, "r1", "2026-04-01", "2026-04-30", model="gemini-2.5-flash")
+
+
+def test_backtest_refuses_a_model_before_its_cutoff(cfg):
+    folder = runmod.run_dir(cfg, "r1")
+    folder.mkdir(parents=True, exist_ok=True)
+    plans = pd.DataFrame([plan_row("p1", "AAA", "2026-04-01")])
+    plans["verdict"] = "accept"
+    plans.to_parquet(folder / "plans.parquet", index=False)
+    with pytest.raises(ValueError, match="on or before the LLM training cutoff"):
+        runmod.backtest(cfg, "r1", model="gemini-3.7-flash", log=lambda *args: None)
+
+
+def test_backtest_allows_a_pre_cutoff_model_when_asked(cfg, monkeypatch):
+    from src.backtest import engine
+    from src.evaluation import trading
+
+    folder = runmod.run_dir(cfg, "r1")
+    folder.mkdir(parents=True, exist_ok=True)
+    plans = pd.DataFrame([plan_row("p1", "AAA", "2026-04-01")])
+    plans["verdict"] = "accept"
+    plans.to_parquet(folder / "plans.parquet", index=False)
+
+    def fake_backtest(sig, cfg, prices=None, start=None, end=None):
+        trades = pd.DataFrame({"plan_id": list(sig["plan_id"]), "status": "filled"})
+        return trades, pd.DataFrame(columns=["trade_date", "equity"])
+
+    monkeypatch.setattr(engine, "run_backtest", fake_backtest)
+    monkeypatch.setattr(trading, "trading_metrics", lambda *args, **kwargs: {"n_trades": 1})
+    monkeypatch.setattr(trading, "bootstrap_trading", lambda *args, **kwargs: {})
+
+    metrics = runmod.backtest(cfg, "r1", monitor=False, model="gemini-3.7-flash",
+                              allow_pre_cutoff=True, log=lambda *args: None)
+    assert metrics["n_trades"] == 1
+
+
 def test_run_range_refuses_a_folder_from_another_ablation(cfg):
     folder = runmod.run_dir(cfg, "r1")
     folder.mkdir(parents=True)
@@ -126,7 +194,10 @@ def test_backtest_counts_errors_and_monitors_only_filled_trades(cfg, monkeypatch
     plans = pd.DataFrame([plan_row("p1", "AAA", "2025-07-15"), plan_row("p2", "BBB", "2025-07-15")])
     plans["verdict"] = "accept"
     plans.to_parquet(folder / "plans.parquet", index=False)
-    (folder / "_manifest.json").write_text(json.dumps({"ablation": "masked"}), encoding="utf-8")
+    (folder / "_manifest.json").write_text(
+        json.dumps({"ablation": "masked",
+                    "models": {"default": "gemini-3.7-flash", "forecaster": "gemini-3.7-flash"}}),
+        encoding="utf-8")
     write_results(folder, [results_row("2025-07-15", "p3", error="ValueError('boom')")])
 
     desks = []
@@ -156,6 +227,7 @@ def test_backtest_counts_errors_and_monitors_only_filled_trades(cfg, monkeypatch
     metrics = runmod.backtest(cfg, "r1", log=lambda *args: None)
     assert len(calls) == 2 and monitored == ["p1"]
     assert desks[0]["ablation"] == "masked"
+    assert desks[0]["model"] == "gemini-3.7-flash"            # the Exit Monitor uses the manifest's model
     assert metrics["errors"] == 1 and metrics["monitor_exits"] == 0
     assert metrics["monitor_incomplete"] is False
 

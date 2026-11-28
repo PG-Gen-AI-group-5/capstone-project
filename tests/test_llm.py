@@ -31,11 +31,20 @@ class FakeModels:
             prompt_token_count=in_tok, candidates_token_count=out_tok, thoughts_token_count=0))
 
 
-def fake_llm(cfg, text='{"answer": "ok"}', usage=None, delay=0.0):
-    llm = LLM(cfg)
+def fake_llm(cfg, text='{"answer": "ok"}', usage=None, delay=0.0, model=None):
+    llm = LLM(cfg, model_override=model)
     models = FakeModels(text, usage, delay)
     llm._client = SimpleNamespace(models=models)
     return llm, models
+
+
+def test_model_override_routes_every_agent_to_the_override_model(cfg):
+    llm, _ = fake_llm(cfg, model="gemini-3.7-flash")
+    agents = [*cfg["llm"]["models"], "planner", "critic", "exit_monitor"]
+    assert {llm.model_for(a) for a in agents} == {"gemini-3.7-flash"}
+    _, meta = llm.ask("critic", "a prompt", Out)
+    assert meta["model"] == "gemini-3.7-flash"
+    assert LLM(cfg).model_for("forecaster") == "gemini-2.5-flash"       # no override: config map
 
 
 def test_cache_hit_costs_nothing(cfg):

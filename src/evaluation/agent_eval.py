@@ -14,9 +14,12 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.engine import load_prices, run_backtest
+from src.backtest.rules import run_v2
 from src.config import Config
 from src.contracts import Citation, Evidence
-from src.evaluation.trading import trading_metrics
+from src.evaluation import compare
+from src.evaluation.stats import cost_sensitivity, critic_effect, paired_sharpe_diff, win_rate_test
+from src.evaluation.trading import bootstrap_trading, trading_metrics
 from src.retrieval.search import check_citations
 from src.store.db import read_table
 
@@ -648,6 +651,261 @@ def equity_plot_part(cfg: Config, out) -> None:
     print(f"equity curves: {', '.join(curves)} -> equity_curves.png")
 
 
+# ---------------------------------------------------------------- v2 rules (docs/STRATEGY_V2.md)
+V2_RUNS = (("agents_test", "agents_test_v2"), ("agents_calib", "agents_calib_v2"))
+V1_V2_ROWS = (("test", "agents", "v1", "agents_test"), ("test", "agents", "v2", "agents_test_v2"),
+              ("test", "setups_top3", "v1", "baseline_setups_top3"),
+              ("test", "setups_top3", "v2", "baseline_setups_top3_v2"),
+              ("calib", "agents", "v1", "agents_calib"), ("calib", "agents", "v2", "agents_calib_v2"))
+COST_RUNS = (("test", "agents", "v1", "agents_test"), ("test", "agents", "v2", "agents_test_v2"),
+             ("test", "setups_top3", "v1", "baseline_setups_top3"),
+             ("test", "setups_top3", "v2", "baseline_setups_top3_v2"),
+             ("calib", "agents", "v1", "agents_calib"), ("calib", "agents", "v2", "agents_calib_v2"))
+SIGNIFICANCE = (("agents_test", "agents v1"), ("agents_test_v2", "agents v2"))
+SIGNIFICANCE_BASE = (("baseline_buy_hold", "buy_hold"), ("baseline_nifty50", "nifty50"),
+                     ("baseline_arima", "arima"), ("baseline_tft", "tft"),
+                     ("baseline_setups_top3", "setups_top3 v1"),
+                     ("baseline_setups_top3_v2", "setups_top3 v2"))
+
+
+def _read_run(cfg: Config, run_id: str):
+    """(stored metrics.json, trades or None, equity) of a saved run; a missing equity gives Nones."""
+    folder = run_dir(cfg, run_id)
+    equity_path = folder / "equity.parquet"
+    if not equity_path.exists():
+        print(f"skip: run '{run_id}' has no equity.parquet")
+        return None, None, None
+    trades_path = folder / "trades.parquet"
+    trades = pd.read_parquet(trades_path) if trades_path.exists() else None
+    equity = pd.read_parquet(equity_path)
+    metrics_path = folder / "metrics.json"
+    stored = json.loads(metrics_path.read_text(encoding="utf-8")) if metrics_path.exists() else {}
+    return stored, trades, equity
+
+
+def _sharpe_interval(cfg: Config, stored: dict, trades: pd.DataFrame, equity: pd.DataFrame) -> tuple:
+    interval = (stored.get("intervals") or {}).get("sharpe")
+    if interval is None and "sharpe_low" in stored:
+        interval = [stored["sharpe_low"], stored["sharpe_high"]]
+    if interval is None:
+        interval = bootstrap_trading(trades, equity)["sharpe"]
+    return tuple(interval)
+
+
+def _evaluation_row(cfg: Config, window: str, strategy: str, version: str, run_id: str) -> dict | None:
+    stored, trades, equity = _read_run(cfg, run_id)
+    if trades is None or not (trades["status"] == "filled").any():
+        return None
+    m = trading_metrics(trades, equity, capital=float(cfg["backtest"]["capital"]))
+    w = win_rate_test(trades)
+    sharpe_low, sharpe_high = _sharpe_interval(cfg, stored, trades, equity)
+    return {"window": window, "strategy": strategy, "version": version, "run": run_id,
+            "n_trades": m["n_trades"], "win_rate": w["win_rate"], "win_rate_low": w["ci_low"],
+            "win_rate_high": w["ci_high"], "win_rate_p": w["p_value"],
+            "profit_factor": m["profit_factor"], "sharpe": m["sharpe"],
+            "sharpe_low": sharpe_low, "sharpe_high": sharpe_high,
+            "max_drawdown": m["max_drawdown"], "total_return": m["total_return"],
+            "total_costs": m["total_costs"]}
+
+
+def v2_part(cfg: Config, out) -> None:
+    """Score the fixed v2 rules once on the test window (and the calibration window), then v1 vs v2."""
+    feats, prices, days, start, end = compare.test_inputs(cfg)
+    for source, target in V2_RUNS:
+        if not (run_dir(cfg, source) / "signals.parquet").exists():
+            print(f"skip v2: run '{source}' has no signals.parquet")
+            continue
+        m = run_v2(cfg, source, target, features=feats, prices=prices)
+        print(f"{target}: {m['signals']} signals, {m['filled']} fills, win rate {m['win_rate']:.3f}, "
+              f"Sharpe {m['sharpe']:.3f}")
+    compare.setups_top3_v2(cfg, feats, prices, days, start, end)
+
+    rows = [r for r in (_evaluation_row(cfg, *spec) for spec in V1_V2_ROWS) if r is not None]
+    table = pd.DataFrame(rows)
+    table.to_csv(out / "v1_vs_v2.csv", index=False)
+    print(f"\nv1 vs v2 ({len(table)} rows) -> v1_vs_v2.csv")
+    print(table.round(4).to_string(index=False))
+
+
+def significance_part(cfg: Config, out) -> None:
+    """Paired Sharpe difference on common days: the agents (v1 and v2) against every baseline."""
+    rows = []
+    for a_run, a_label in SIGNIFICANCE:
+        _, _, eq_a = _read_run(cfg, a_run)
+        if eq_a is None:
+            continue
+        for b_run, b_label in SIGNIFICANCE_BASE:
+            _, _, eq_b = _read_run(cfg, b_run)
+            if eq_b is None:
+                continue
+            got = paired_sharpe_diff(eq_a, eq_b)
+            rows.append({"a": a_label, "b": b_label, **got})
+    table = pd.DataFrame(rows)
+    table.to_csv(out / "significance.csv", index=False)
+    print(f"\npaired Sharpe difference ({len(table)} pairs) -> significance.csv")
+    print(table.round(4).to_string(index=False))
+
+
+def cost_sensitivity_part(cfg: Config, out) -> None:
+    rows = []
+    for window, strategy, version, run_id in COST_RUNS:
+        _, trades, _ = _read_run(cfg, run_id)
+        if trades is None or not (trades["status"] == "filled").any():
+            continue
+        got = cost_sensitivity(trades, cfg)
+        rows.append(got["table"].assign(window=window, strategy=strategy, version=version,
+                                        breakeven_multiplier=got["breakeven_multiplier"]))
+    if not rows:
+        print("skip cost sensitivity: no filled trades found")
+        return
+    table = pd.concat(rows, ignore_index=True)[["window", "strategy", "version", "multiplier", "win_rate",
+                                                "profit_factor", "total_net_pnl", "total_return",
+                                                "breakeven_multiplier"]]
+    table.to_csv(out / "cost_sensitivity.csv", index=False)
+    print(f"\ncost sensitivity ({len(table)} rows) -> cost_sensitivity.csv")
+    print(table.round(4).to_string(index=False))
+    _plot_cost_sensitivity(table, out / "cost_sensitivity.png")
+
+
+def _plot_cost_sensitivity(table: pd.DataFrame, path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    for (window, strategy, version), g in table.groupby(["window", "strategy", "version"], sort=True):
+        label = f"{strategy} {version} ({window})"
+        axes[0].plot(g["multiplier"], 100 * g["win_rate"], "o-", label=label, linewidth=1.2)
+        axes[1].plot(g["multiplier"], g["total_net_pnl"] / 1e5, "o-", label=label, linewidth=1.2)
+    axes[0].axhline(50, color="grey", linestyle="--", linewidth=0.8)
+    axes[0].set(xlabel="cost multiplier", ylabel="win rate, %", title="Win rate vs costs")
+    axes[1].axhline(0, color="grey", linestyle="--", linewidth=0.8)
+    axes[1].set(xlabel="cost multiplier", ylabel="total net P&L, Rs lakh", title="Net P&L vs costs")
+    axes[1].legend(fontsize=7, loc="best")
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def critic_effect_part(cfg: Config, out, labels: pd.DataFrame | None) -> None:
+    if labels is None:
+        return
+    rows = []
+    for window, run_id in (("test", "agents_test"), ("calib", "agents_calib")):
+        plans = _read_plans(cfg, run_id)
+        if plans is None:
+            continue
+        rows.append({"window": window, "run": run_id, **critic_effect(plans, labels)})
+    table = pd.DataFrame(rows)
+    table.to_csv(out / "critic_effect.csv", index=False)
+    print(f"\ncritic effect ({len(table)} windows) -> critic_effect.csv")
+    print(table.round(4).to_string(index=False))
+    if not table.empty:
+        _plot_critic_effect(table, out / "critic_effect.png")
+
+
+def _plot_critic_effect(table: pd.DataFrame, path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    x = np.arange(len(table))
+    width = 0.36
+    fig, ax = plt.subplots(figsize=(6.5, 4))
+    ax.bar(x - width / 2, 100 * table["mean_ret_accepted"], width, label="Critic accepted")
+    ax.bar(x + width / 2, 100 * table["mean_ret_rejected"], width, label="Critic rejected")
+    for i, row in table.reset_index().iterrows():
+        top = max(0.0, 100 * row["mean_ret_accepted"], 100 * row["mean_ret_rejected"])
+        ax.annotate(f"diff {100 * row['diff']:+.2f}%\n[{100 * row['ci_low']:+.2f}, "
+                    f"{100 * row['ci_high']:+.2f}]", (i, top), ha="center", va="bottom", fontsize=7)
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set_xticks(x, [f"{w} (n={a}/{r})" for w, a, r in
+                      zip(table["window"], table["n_accepted"], table["n_rejected"])])
+    ax.set(ylabel="mean realised plan-horizon return, %",
+           title="Critic effect: accepted vs rejected plans (difference with 95% CI)")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def model_comparison_part(cfg: Config, out, labels: pd.DataFrame | None) -> None:
+    """agents_test vs agents_test_g37 on the same trade_dates from 2026-04-01, both without a monitor."""
+    other = "agents_test_g37"
+    if not (run_dir(cfg, other) / "plans.parquet").exists():
+        print(f"\nskip model comparison: run '{other}' is missing")
+        return
+    full = _read_plans(cfg, "agents_test")
+    g37 = _read_plans(cfg, other)
+    if full is None or g37 is None:
+        return
+    full = full[full["trade_date"] >= pd.Timestamp("2026-04-01")]
+    days = sorted(set(full["trade_date"]) & set(g37["trade_date"]))
+    if not days:
+        print(f"skip model comparison: agents_test and {other} share no trade_dates from 2026-04-01")
+        return
+    runs = {"agents_test": full[full["trade_date"].isin(days)].reset_index(drop=True),
+            other: g37[g37["trade_date"].isin(days)].reset_index(drop=True)}
+    symbols = set().union(*(set(p["symbol"]) for p in runs.values()))
+    prices = load_prices(cfg, symbols)
+    prices["trade_date"] = pd.to_datetime(prices["trade_date"])
+    rows = []
+    for run_id, plans in runs.items():
+        sel = _accepted(plans)
+        j = attach_outcomes(plans, labels) if labels is not None else plans
+        m = _backtest_metrics(_signals(sel, run_id), cfg, prices, days[0], days[-1])
+        rows.append({
+            "run": run_id, "days": len(days), "plans": len(plans),
+            "take_rate": float(plans["take_trade"].fillna(False).astype(bool).mean()),
+            "accept_rate": float(plans["verdict"].eq("accept").mean()),
+            "direction_accuracy": direction_accuracy(j),
+            "mean_confidence": float(pd.to_numeric(plans["confidence"], errors="coerce").mean()),
+            "filled_trades": m["filled_trades"], "win_rate": m["win_rate"],
+            "sharpe": m["sharpe"], "total_return": m["total_return"],
+        })
+    table = pd.DataFrame(rows)
+    table.to_csv(out / "model_comparison.csv", index=False)
+    print(f"\nmodel comparison: agents_test vs {other} on {len(days)} common days -> model_comparison.csv")
+    print(table.round(4).to_string(index=False))
+
+
+def v1_v2_equity_plot_part(cfg: Config, out) -> None:
+    runs = (("agents_test", "agents v1"), ("agents_test_v2", "agents v2"),
+            ("baseline_setups_top3_v2", "setups_top3 v2"), ("baseline_buy_hold", "buy & hold"),
+            ("baseline_nifty50", "Nifty 50"))
+    curves, missing = {}, []
+    for run_id, label in runs:
+        path = run_dir(cfg, run_id) / "equity.parquet"
+        if not path.exists():
+            missing.append(run_id)
+            continue
+        eq = pd.read_parquet(path).assign(trade_date=lambda d: pd.to_datetime(d["trade_date"]))
+        eq = eq.sort_values("trade_date")
+        if eq.empty:
+            missing.append(run_id)
+            continue
+        curves[label] = (eq["trade_date"], eq["equity"] / eq["equity"].iloc[0])
+    if missing:
+        print("v1 vs v2 equity: missing " + ", ".join(missing))
+    if not curves:
+        return
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    for label, (dates, values) in curves.items():
+        ax.plot(dates, values, linewidth=1.5 if "agents" in label else 1.0, label=label)
+    ax.axhline(1.0, color="grey", linewidth=0.8, linestyle="--")
+    ax.set(xlabel="date", ylabel="equity, rebased to 1", title="Test window: strategy v1 vs v2")
+    ax.legend(loc="best", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(out / "v1_v2_equity.png", dpi=150)
+    plt.close(fig)
+    print(f"\nv1 vs v2 equity: {', '.join(curves)} -> v1_v2_equity.png")
+
+
 # ---------------------------------------------------------------- CLI
 def main(cfg: Config | None = None) -> None:
     cfg = cfg or Config.load()
@@ -661,7 +919,18 @@ def main(cfg: Config | None = None) -> None:
     explanation_part(cfg, out)
     rating_part(cfg, out)
     main_results_part(cfg, out)
+    v2_part(cfg, out)
+    significance_part(cfg, out)
+    cost_sensitivity_part(cfg, out)
+    critic_effect_part(cfg, out, labels)
+    model_comparison_part(cfg, out, labels)
     equity_plot_part(cfg, out)
+    v1_v2_equity_plot_part(cfg, out)
+    for name in ("calibration_summary", "hidden_name", "explain_summary", "ablation"):
+        path = out / f"{name}.csv"
+        if path.exists():
+            print(f"\n{name} -> {name}.csv")
+            print(pd.read_csv(path).round(4).to_string(index=False))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
     python -m src.run day --date 2025-07-15                       one day, all 7 agents
     python -m src.run range --window test --run-id agents_test    every Nth trading day of a window, resumable
     python -m src.run range --window test --run-id abl_no_critic --ablation no_critic --picks-from agents_test
+    python -m src.run range --window test --run-id agents_g37 --picks-from agents_test --model gemini-3.7-flash
     python -m src.run backtest --run-id agents_test               exit monitor + backtest + metrics
     python -m src.run usage                                       LLM spend so far
 
@@ -22,7 +23,7 @@ import pandas as pd
 
 from src.agents.desk import Desk
 from src.config import Config
-from src.llm.client import LLM, BudgetExceeded
+from src.llm.client import LLM, BudgetExceeded, training_cutoff
 from src.store.db import config_hash, write_manifest
 
 _lock = threading.Lock()
@@ -30,6 +31,11 @@ _lock = threading.Lock()
 
 def run_dir(cfg: Config, run_id: str) -> Path:
     return cfg.data_dir / "runs" / run_id
+
+
+def agent_models(cfg: Config, model: str | None = None) -> dict[str, str]:
+    """Effective agent -> model map; an override sends every agent to that one model."""
+    return {agent: model or m for agent, m in cfg["llm"]["models"].items()}
 
 
 def _read_results(path: Path) -> list[dict]:
@@ -88,21 +94,25 @@ def run_day(desk: Desk, trade_date: str, graph, write=None) -> list[dict]:
 
 def run_range(cfg: Config, run_id: str, start, end, ablation: str = "full", picks_from: str | None = None,
               every: int | None = None, workers: int | None = None, allow_pre_cutoff: bool = False,
-              log=print) -> Path:
+              model: str | None = None, log=print) -> Path:
     from src.graph.build import day_graph
-    cutoff = pd.Timestamp(cfg["llm"]["training_cutoff"]) + pd.Timedelta(days=1)
+    models = agent_models(cfg, model)
+    cutoff_date = training_cutoff(cfg, models.values())
+    cutoff = pd.Timestamp(cutoff_date) + pd.Timedelta(days=1)
     if not allow_pre_cutoff and pd.Timestamp(start) < cutoff:
-        raise ValueError(f"start {start} is before the LLM training cutoff; the first allowed day is "
-                         f"{cutoff.date()}. Pass allow_pre_cutoff=True (--allow-pre-cutoff) to run it anyway")
+        used = sorted(set(models.values()))
+        raise ValueError(f"start {start} is before the LLM training cutoff {cutoff_date} of {used}; "
+                         f"the first allowed day is {cutoff.date()}. Pass allow_pre_cutoff=True "
+                         f"(--allow-pre-cutoff) to run it anyway")
     folder = run_dir(cfg, run_id)
     manifest = folder / "_manifest.json"
     if manifest.exists():
         old = json.loads(manifest.read_text(encoding="utf-8"))
-        for key, value in (("ablation", ablation), ("picks_from", picks_from)):
+        for key, value in (("ablation", ablation), ("picks_from", picks_from), ("models", models)):
             if old.get(key) != value:
                 raise ValueError(f"run '{run_id}' already ran with {key}={old.get(key)!r}, not {value!r}; "
                                  f"use a new --run-id")
-    desk = Desk(cfg, folder, run_id, ablation=ablation)
+    desk = Desk(cfg, folder, run_id, ablation=ablation, model=model)
     picks = None
     if picks_from:
         p = pd.read_parquet(run_dir(cfg, picks_from) / "plans.parquet")
@@ -115,8 +125,8 @@ def run_range(cfg: Config, run_id: str, start, end, ablation: str = "full", pick
     done = done_days(out_path)
     todo = [d for d in days if d not in done]
     write_manifest(folder, run_id=run_id, ablation=ablation, picks_from=picks_from, start=str(start), end=str(end),
-                   days=len(days), prompt_version=desk.version, models=cfg["llm"]["models"],
-                   llm_training_cutoff=str(cfg["llm"]["training_cutoff"]),
+                   days=len(days), prompt_version=desk.version, models=models,
+                   llm_training_cutoff=str(cutoff_date),
                    config_hash=config_hash(cfg["agents"], cfg["llm"]))
     log(f"{run_id}: {len(days)} decision days, {len(done)} already done, {len(todo)} to run ({ablation})")
 
@@ -189,25 +199,38 @@ def _signals(trades_in: pd.DataFrame, run_id: str) -> pd.DataFrame:
                          "confidence": trades_in["confidence"], "exit_open_day": trades_in["exit_open_day"]})
 
 
-def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool = True, log=print) -> dict:
+def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool = True,
+             model: str | None = None, allow_pre_cutoff: bool = False, log=print) -> dict:
     """Backtest to find the filled trades, run the Exit Monitor on them, then backtest again.
 
     A monitor exit or an earlier fill changes the cash available, so pass 2 can fill trades pass 1 did not.
     Those are monitored too and the backtest repeats, at most two extra rounds, until the monitored set
-    covers the filled set."""
+    covers the filled set. The Exit Monitor uses --model, or else the model the run's manifest recorded.
+    An explicit --model is refused when the run's first signal date is on or before that model's training
+    cutoff + 1 day, unless --allow-pre-cutoff is passed."""
     from src.agents import exit_monitor
     from src.backtest.engine import run_backtest
     from src.evaluation.trading import bootstrap_trading, trading_metrics
     folder = run_dir(cfg, run_id)
     plans = pd.read_parquet(folder / "plans.parquet")
+    if model is not None:
+        cutoff_date = training_cutoff(cfg, [model])
+        cutoff = pd.Timestamp(cutoff_date) + pd.Timedelta(days=1)
+        first = pd.to_datetime(plans["trade_date"]).min()
+        if not allow_pre_cutoff and first <= cutoff:
+            raise ValueError(f"run '{run_id}' first signal date {first.date()} is on or before the LLM "
+                             f"training cutoff {cutoff_date} + 1 day of {model}; pass "
+                             f"--allow-pre-cutoff to backtest it anyway")
     trades_in = plans[plans["take_trade"] & (plans["verdict"].eq("accept") if accepted_only else True)].copy()
     trades_in["exit_open_day"] = float("nan")
-    ablation = "full"
+    ablation, models = "full", agent_models(cfg)
     manifest = folder / "_manifest.json"
     if not manifest.exists():
         manifest = folder / "manifest.json"
     if manifest.exists():
-        ablation = json.loads(manifest.read_text(encoding="utf-8")).get("ablation", "full")
+        info = json.loads(manifest.read_text(encoding="utf-8"))
+        ablation, models = info.get("ablation", "full"), info.get("models") or models
+    model = model or models.get("exit_monitor") or models["default"]
     sig = _signals(trades_in, run_id)
     trades, equity = None, None
     monitored: set[str] = set()
@@ -221,7 +244,7 @@ def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool
             if not rows:                         # every filled trade has had its monitor check
                 trades, equity = first, first_eq
                 break
-            desk = desk or Desk(cfg, folder, run_id, ablation=ablation)
+            desk = desk or Desk(cfg, folder, run_id, ablation=ablation, model=model)
             with ThreadPoolExecutor(cfg["llm"]["concurrency"]) as pool:
                 outs = list(pool.map(lambda p, d=desk: exit_monitor.run(d, p), rows))
             opens = trades_in["exit_open_day"].copy()
@@ -270,12 +293,16 @@ def main(argv=None) -> None:
     r.add_argument("--ablation", default="full")
     r.add_argument("--picks-from")
     r.add_argument("--every", type=int)
+    r.add_argument("--model", help="LLM for every agent (default: llm.models in config.yaml)")
     r.add_argument("--allow-pre-cutoff", action="store_true",
                    help="allow a start date before the LLM training cutoff (not for scored runs)")
     b = sub.add_parser("backtest")
     b.add_argument("--run-id", required=True)
     b.add_argument("--no-monitor", action="store_true")
     b.add_argument("--all-proposed", action="store_true", help="ignore the Critic's verdict (no-critic ablation)")
+    b.add_argument("--model", help="LLM for the Exit Monitor (default: the model in the run's manifest)")
+    b.add_argument("--allow-pre-cutoff", action="store_true",
+                   help="allow --model even when the run's first signal is on or before its training cutoff")
     sub.add_parser("usage")
     a = ap.parse_args(argv)
     cfg = Config.load()
@@ -299,9 +326,10 @@ def main(argv=None) -> None:
         start, end = cfg["agents"]["windows"][a.window] if a.window else (a.start, a.end)
         end = end or "2100-01-01"
         run_range(cfg, run_id, start, end, a.ablation, a.picks_from, a.every,
-                  allow_pre_cutoff=a.allow_pre_cutoff)
+                  allow_pre_cutoff=a.allow_pre_cutoff, model=a.model)
     elif a.cmd == "backtest":
-        backtest(cfg, a.run_id, monitor=not a.no_monitor, accepted_only=not a.all_proposed)
+        backtest(cfg, a.run_id, monitor=not a.no_monitor, accepted_only=not a.all_proposed, model=a.model,
+                 allow_pre_cutoff=a.allow_pre_cutoff)
 
 
 if __name__ == "__main__":

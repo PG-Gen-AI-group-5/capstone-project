@@ -1,0 +1,2 @@
+n_fit,a,b,n_test,brier_raw,brier_calibrated,mean_confidence_raw,mean_confidence_calibrated
+120,-0.21108598514465773,0.009800796530516036,400,0.2634,0.24952387007938323,0.5508,0.4915266753829583

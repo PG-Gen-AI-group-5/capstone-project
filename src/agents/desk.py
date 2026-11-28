@@ -74,6 +74,7 @@ class Desk:
     run_id: str
     ablation: str = "full"
     offline: bool = False
+    model: str | None = None
     store: PITStore = field(init=False)
     llm: LLM = field(init=False)
 
@@ -81,7 +82,7 @@ class Desk:
         if self.ablation not in ABLATIONS:
             raise ValueError(f"unknown ablation {self.ablation}; one of {sorted(ABLATIONS)}")
         self.store = PITStore(self.cfg)
-        self.llm = LLM(self.cfg, offline=self.offline)
+        self.llm = LLM(self.cfg, offline=self.offline, model_override=self.model)
         client = None if self.offline else self.llm.client
         self.retriever = Retriever(self.cfg, self.store, client)
         self.memory = EventMemory(self.cfg)

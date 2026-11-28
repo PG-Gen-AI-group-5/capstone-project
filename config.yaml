@@ -207,12 +207,29 @@ backtest:
     horizon: 5                     # forecast horizon used for the signal
     min_trades: 50                 # tuning ignores thresholds with fewer trades on validation
 
+# Strategy v2 execution rules (docs/STRATEGY_V2.md), fixed before the test window was scored and
+# applied to signals after the agents and before the backtest. The same rules apply to setups_top3.
+strategy_v2:
+  stop_atr: 2.0                    # stop = 2.0 * atr14_pct, clipped to stop_bounds
+  target_atr: 1.5                  # target = 1.5 * atr14_pct (payoff traded for a higher win rate)
+  stop_bounds: [0.01, 0.08]        # never risk less than 1% or more than 8% of entry
+  drop_setups: [breakout]          # rule 2: no breakouts
+  oversold_requires_uptrend: true   # rule 3: oversold_bounce only when nifty_ema200_gap > 0
+  drop_pullback_in_high_vix: true   # rule 4: no pullback_uptrend in the top VIX tercile
+  # The VIX cut-points come from `regime`: vix_band_period, vix_quantiles.
+
 # ---------------------------------------------------------------- agents (LLM)
 
 llm:
   provider: vertex                 # Google Vertex AI; key file path in .env (GOOGLE_APPLICATION_CREDENTIALS)
   location: global
   training_cutoff: 2025-01-31      # Gemini 2.5 documented knowledge cutoff; agents are scored only after it
+  # Documented knowledge cutoff of each model. A run is scored only after the latest cutoff of the
+  # models it actually uses (llm.training_cutoff is the latest cutoff of the default models here).
+  training_cutoffs:
+    gemini-2.5-flash: 2025-01-31
+    gemini-2.5-flash-lite: 2025-01-31
+    gemini-3.7-flash: 2026-03-31
   models:                          # agent -> model
     default: gemini-2.5-flash-lite
     forecaster: gemini-2.5-flash
@@ -225,6 +242,7 @@ llm:
   price_per_m_tokens_usd:          # input, output
     gemini-2.5-flash-lite: [0.10, 0.40]
     gemini-2.5-flash: [0.30, 2.50]
+    gemini-3.7-flash: [0.75, 3.75]
     gemini-embedding-001: [0.15, 0.0]
 
 agents:

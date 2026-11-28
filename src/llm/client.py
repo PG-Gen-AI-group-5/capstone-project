@@ -11,6 +11,7 @@ import os
 import sqlite3
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from string import Template
 
@@ -31,10 +32,22 @@ def render(agent: str, version: str, **values) -> str:
     return Template(text).substitute(**values)
 
 
+def training_cutoff(cfg: Config, models) -> date:
+    """Latest documented knowledge cutoff of the given models (a run is scored only after it)."""
+    known = cfg["llm"].get("training_cutoffs") or {}
+    dates = [known[m] for m in set(models) if m in known]
+    if not dates:
+        raise ValueError(f"no training cutoff for models {sorted(set(models))!r}; "
+                         f"add them to llm.training_cutoffs in config.yaml")
+    return max(dates)
+
+
 class LLM:
-    def __init__(self, cfg: Config, offline: bool = False):
-        """offline=True answers only from the cache (tests, dashboard replays)."""
+    def __init__(self, cfg: Config, offline: bool = False, model_override: str | None = None):
+        """offline=True answers only from the cache (tests, dashboard replays).
+        model_override sends every agent to that model."""
         self.cfg, self.s, self.offline = cfg, cfg["llm"], offline
+        self.model_override = model_override
         self.budget_usd = self.s["budget_inr"] / self.s["usd_inr"]
         cache_dir = cfg.data_dir / "cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
@@ -67,6 +80,8 @@ class LLM:
         return self._client
 
     def model_for(self, agent: str) -> str:
+        if self.model_override:
+            return self.model_override
         return self.s["models"].get(agent, self.s["models"]["default"])
 
     def spent_usd(self) -> float:

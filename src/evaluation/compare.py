@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.backtest.engine import EQUITY_COLUMNS, TRADE_COLUMNS, buy_and_hold, load_prices, run_backtest
+from src.backtest.rules import apply_v2
 from src.backtest.signals import forecast_signals, tune_threshold
 from src.config import Config
 from src.evaluation.bootstrap import metrics_with_intervals
@@ -121,8 +122,8 @@ def _direction(cfg: Config, start) -> pd.DataFrame:
     return table.merge(ci.drop(columns=["n", "accuracy", "f1_up", "brier"]), on=["model", "horizon_days"])
 
 
-def main(cfg: Config | None = None) -> None:
-    cfg = cfg or Config.load()
+def test_inputs(cfg: Config):
+    """Features, prices and the agents' decision days for the test window (shared by the baselines)."""
     start, end = cfg["agents"]["windows"]["test"]
     n = int(cfg["agents"]["every_nth_day"])
     feats = read_table(cfg, "features_daily", layer="derived")
@@ -131,12 +132,40 @@ def main(cfg: Config | None = None) -> None:
     prices = load_prices(cfg, feats["symbol"].unique())
     prices["trade_date"] = pd.to_datetime(prices["trade_date"])
     days = decision_days(prices, start, n, end)
+    return feats, prices, days, start, end
+
+
+def setups_top3_v2(cfg: Config, feats: pd.DataFrame | None = None, prices: pd.DataFrame | None = None,
+                   days: pd.DatetimeIndex | None = None, start=None, end=None) -> dict | None:
+    """Strategy v2 rules on the v1 setups_top3 signals, so the baseline comparison stays like for like."""
+    path = cfg.data_dir / "runs" / "baseline_setups_top3" / "signals.parquet"
+    if not path.exists():
+        print(f"skip setups_top3 v2: {path} is missing (run python -m src.evaluation.compare)")
+        return None
+    if feats is None:
+        feats, prices, days, start, end = test_inputs(cfg)
+    sig = pd.read_parquet(path)
+    sig["signal_date"] = pd.to_datetime(sig["signal_date"])
+    if days is not None:
+        sig = sig[sig["signal_date"].isin(days)].reset_index(drop=True)
+    v2 = apply_v2(sig, feats, cfg)
+    trades, equity = run_backtest(v2, cfg, prices=prices, start=start, end=end)
+    return _save(cfg, "baseline_setups_top3_v2", _metrics(cfg, trades, equity), v2, trades, equity)
+
+
+def main(cfg: Config | None = None) -> None:
+    cfg = cfg or Config.load()
+    start, end = cfg["agents"]["windows"]["test"]
+    n = int(cfg["agents"]["every_nth_day"])
+    feats, prices, days, start, end = test_inputs(cfg)
     print(f"test window {start}..{end or 'latest'}: {len(days)} decision days, every {n} trading days")
 
     rows = [_model(cfg, m, feats, prices, days, start, end) for m in MODELS]
     rows.append(_setups(cfg, feats, prices, days, start, end))
     rows.append(_setups(cfg, feats, prices, days, start, end,
                         top_n=int(cfg["agents"]["max_picks_per_day"]), name="setups_top3"))
+    rows.append(setups_top3_v2(cfg, feats, prices, days, start, end))
+    rows = [r for r in rows if r is not None]
     rows += _benchmarks(cfg, prices, start, end)
     table = pd.DataFrame(rows, columns=["strategy", *SUMMARY])
 

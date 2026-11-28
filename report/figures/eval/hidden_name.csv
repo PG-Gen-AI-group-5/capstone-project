@@ -1,0 +1,2 @@
+n,take_trade_agreement,direction_agreement,mean_abs_confidence_diff,masked_direction_accuracy,full_direction_accuracy,note
+129,0.751937984496124,0.7751937984496124,0.07875968992248061,0.4806201550387597,0.43410852713178294,"same (symbol, trade_date) rows; masked prompts hide company name and dates; accuracy uses each plan's own holding_days"
