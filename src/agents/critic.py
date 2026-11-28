@@ -2,14 +2,16 @@
 
 Rule codes (each has a test in tests/test_agents.py):
   LOOKAHEAD        evidence or a citation dated at or after as_of          -> reject (hard)
-  FAKE_CITATION    a quote that is not an exact substring of its record    -> revise
+  FAKE_CITATION    a quote that is not an exact substring of its record    -> revise (sticky)
   NO_CITATION      a trade that leans on evidence but cites none of it     -> revise
-  LOW_RR           target / stop below the minimum reward-to-risk          -> revise
+  LOW_RR           target / stop below the minimum reward-to-risk          -> revise (sticky)
   CATALYST_IN_HOLD results/board meeting inside the planned hold           -> revise
   OVERCONFIDENT    confidence above the cap                                -> revise
+  LOW_CONFIDENCE   a long with confidence <= 0.50                          -> revise (sticky)
 On the last allowed revision round (revisions >= max_revisions) an LLM "revise" becomes "reject". LOOKAHEAD,
-FAKE_CITATION and LOW_RR (sticky) still reject; the other flags with an LLM "accept" are accepted with the flag
-kept on the plan. On a revision round the LLM also sees the previous verdict and its instructions.
+FAKE_CITATION, LOW_RR and LOW_CONFIDENCE (sticky) still reject; the other flags with an LLM "accept" are
+accepted with the flag kept on the plan. On a revision round the LLM also sees the previous verdict and its
+instructions.
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ from src.contracts import Citation, CriticReview, CriticVerdict, Evidence
 from src.retrieval.search import check_citations, evidence_after
 
 HARD = {"LOOKAHEAD"}
-STICKY = {"LOOKAHEAD", "FAKE_CITATION", "LOW_RR"}
+STICKY = {"LOOKAHEAD", "FAKE_CITATION", "LOW_RR", "LOW_CONFIDENCE"}
 EVIDENCE_WORDS = ("announced", "announcement", "press release", "order win", "board meeting", "credit rating")
 
 
@@ -53,6 +55,8 @@ def rule_checks(plan: dict, evidence: list[dict], catalysts: list[dict], as_of, 
         flags.append("CATALYST_IN_HOLD")
     if plan["confidence"] > conf_cap:
         flags.append("OVERCONFIDENT")
+    if plan["confidence"] <= 0.50:                       # below this a long has no expected edge
+        flags.append("LOW_CONFIDENCE")
     return flags
 
 

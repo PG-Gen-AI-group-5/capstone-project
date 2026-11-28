@@ -210,6 +210,8 @@ def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool
         ablation = json.loads(manifest.read_text(encoding="utf-8")).get("ablation", "full")
     sig = _signals(trades_in, run_id)
     trades, equity = None, None
+    monitored: set[str] = set()
+    monitor_incomplete = False
     if monitor and len(trades_in):
         desk, monitored = None, set()
         for _ in range(3):                       # pass 1, pass 2 and at most two extra rounds
@@ -236,6 +238,8 @@ def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool
     if trades is None:                           # the extra-round cap was hit: backtest the final signals
         sig = _signals(trades_in, run_id)
         trades, equity = run_backtest(sig, cfg, start=plans["trade_date"].min(), end=None)
+        filled = set(trades.loc[trades["status"] == "filled", "plan_id"]) if "status" in trades else set(trades["plan_id"])
+        monitor_incomplete = bool(monitor and filled - monitored)        # cap hit with unmonitored fills
     sig.to_parquet(folder / "signals.parquet", index=False)
     trades.to_parquet(folder / "trades.parquet", index=False)
     equity.to_parquet(folder / "equity.parquet", index=False)
@@ -244,6 +248,7 @@ def backtest(cfg: Config, run_id: str, monitor: bool = True, accepted_only: bool
     m["plans"], m["trades_proposed"] = len(plans), int(plans["take_trade"].sum())
     m["accepted"] = int((plans["take_trade"] & plans["verdict"].eq("accept")).sum())
     m["monitor_exits"] = int(trades_in["exit_open_day"].notna().sum())
+    m["monitor_incomplete"] = monitor_incomplete
     m["errors"] = result_errors(folder)
     (folder / "metrics.json").write_text(json.dumps(m, indent=2, default=str), encoding="utf-8")
     log(json.dumps({k: v for k, v in m.items() if k != "intervals"}, default=str))

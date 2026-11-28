@@ -157,6 +157,7 @@ def test_backtest_counts_errors_and_monitors_only_filled_trades(cfg, monkeypatch
     assert len(calls) == 2 and monitored == ["p1"]
     assert desks[0]["ablation"] == "masked"
     assert metrics["errors"] == 1 and metrics["monitor_exits"] == 0
+    assert metrics["monitor_incomplete"] is False
 
 
 def test_backtest_monitors_trades_that_only_the_later_pass_fills(cfg, monkeypatch):
@@ -198,3 +199,44 @@ def test_backtest_monitors_trades_that_only_the_later_pass_fills(cfg, monkeypatc
     runmod.backtest(cfg, "r1", log=lambda *args: None)
     assert len(calls) == 3                          # pass 1, pass 2, and the confirming pass
     assert monitored == ["p1", "p2"]
+
+
+def test_backtest_flags_unmonitored_fills_when_the_pass_cap_is_hit(cfg, monkeypatch):
+    from src.agents import exit_monitor
+    from src.backtest import engine
+    from src.evaluation import trading
+
+    folder = runmod.run_dir(cfg, "r1")
+    folder.mkdir(parents=True, exist_ok=True)
+    plans = pd.DataFrame([plan_row(f"p{i}", "AAA", "2025-07-15") for i in range(1, 5)])
+    plans["verdict"] = "accept"
+    plans.to_parquet(folder / "plans.parquet", index=False)
+    write_results(folder, [])
+
+    class DummyDesk:
+        def __init__(self, *args, **kwargs):
+            pass
+
+    calls = []
+    fills = [{"p1"}, {"p1", "p2"}, {"p1", "p2", "p3"}, {"p1", "p2", "p3", "p4"}]
+
+    def fake_backtest(sig, cfg, prices=None, start=None, end=None):
+        calls.append(list(sig["plan_id"]))
+        filled = fills[min(len(calls) - 1, len(fills) - 1)]     # each pass fills one more trade
+        status = ["filled" if pid in filled else "no_price" for pid in sig["plan_id"]]
+        return pd.DataFrame({"plan_id": list(sig["plan_id"]), "status": status}), \
+            pd.DataFrame(columns=["trade_date", "equity"])
+
+    def fake_monitor(desk, trade):
+        return {"exit_open_day": None, "exit_decisions": []}
+
+    monkeypatch.setattr(runmod, "Desk", DummyDesk)
+    monkeypatch.setattr(exit_monitor, "run", fake_monitor)
+    monkeypatch.setattr(engine, "run_backtest", fake_backtest)
+    monkeypatch.setattr(trading, "trading_metrics", lambda *args, **kwargs: {"n_trades": 0})
+    monkeypatch.setattr(trading, "bootstrap_trading", lambda *args, **kwargs: {})
+
+    runmod.backtest(cfg, "r1", log=lambda *args: None)
+    assert len(calls) == 4                          # three passes, then the final backtest
+    metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["monitor_incomplete"] is True    # p4 was filled only by the final pass

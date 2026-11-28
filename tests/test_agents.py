@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from src.agents import critic, exit_monitor
 from src.agents import retriever as retriever_agent
-from src.agents.desk import Desk
+from src.agents.desk import Desk, mask_pattern
 from src.catalysts.calendar import Catalysts, fno_expiries
 from src.contracts import Citation, CriticReview, Evidence, EvidenceSummary, ExitDecision
 from src.features import setups
@@ -173,6 +174,11 @@ def test_no_trade_skips_trade_rules():
     assert flags(plan(take_trade=False, reward_risk=0.5, confidence=0.99)) == []
 
 
+def test_low_confidence_flagged_at_or_below_half():
+    assert "LOW_CONFIDENCE" in flags(plan(confidence=0.50))
+    assert "LOW_CONFIDENCE" not in flags(plan(confidence=0.51))
+
+
 # ---------------------------------------------------------------- catalysts (task 7.2)
 def test_fno_expiry_thursday_then_tuesday():
     days = pd.bdate_range("2025-07-01", "2025-10-31")
@@ -260,6 +266,8 @@ class _FakeDesk:
 
     def __init__(self):
         self.names = {"INFY": "Infosys Ltd."}
+        self.aliases = {}
+        self.old_symbols = {}
         self.sectors = {"INFY": "Information Technology"}
         self.base = pd.DataFrame(columns=["p_up", "vol_forecast"])
         self.cfg = {"agents": {"evidence_days": 60, "min_reward_risk": 1.5, "max_revisions": 2,
@@ -357,6 +365,31 @@ def test_masked_desk_keeps_a_generic_first_word():
         "Company X gained; the state of the market is calm"
 
 
+UNIVERSE = pd.read_csv(Path(__file__).resolve().parents[1] / "data" / "manual" / "universe.csv",
+                       keep_default_na=False, dtype=str).set_index("symbol")
+
+
+def real_mask(symbol: str, text: str) -> str:
+    row = UNIVERSE.loc[symbol]
+    pat = mask_pattern(row["company_name"], symbol, row["aliases"], row["old_symbols"])
+    return pat.sub("Company X", text)
+
+
+def test_mask_uses_csv_aliases_and_old_symbols():
+    assert real_mask("RELIANCE", "RIL reported results") == "Company X reported results"
+    assert real_mask("SBIN", "SBI reported results") == "Company X reported results"
+    assert real_mask("LT", "L&T and L&amp;T and Larsen and Toubro") == \
+        "Company X and Company X and Company X"
+    assert real_mask("BHARTIARTL", "Airtel reported results") == "Company X reported results"
+
+
+def test_mask_keeps_generic_words_and_bare_common_word_symbols():
+    assert real_mask("IDEA", "a good idea") == "a good idea"                 # lower case: not the symbol
+    assert real_mask("IDEA", "IDEA reported results") == "Company X reported results"
+    assert real_mask("TATASTEEL", "Tata Steel rises; Tata reported; steel prices are flat") == \
+        "Company X rises; Company X reported; steel prices are flat"
+
+
 # ---------------------------------------------------------------- Critic verdict on the last round
 def critic_state(**kw) -> dict:
     p = {**plan(), "plan_id": "2025-07-15-INFY", "symbol": "INFY"}
@@ -378,6 +411,19 @@ def test_last_round_non_sticky_flag_with_accept_is_accepted():
     out = critic.run(desk, critic_state(revisions=2, plan={**critic_state()["plan"], "confidence": 0.9}))
     assert out["verdict"]["verdict"] == "accept"
     assert out["verdict"]["rule_flags"] == ["OVERCONFIDENT"]
+
+
+def test_low_confidence_accept_becomes_revise_earlier():
+    desk = _FakeDesk()
+    out = critic.run(desk, critic_state(plan={**critic_state()["plan"], "confidence": 0.50}))
+    assert out["verdict"]["verdict"] == "revise" and out["revisions"] == 1
+
+
+def test_low_confidence_rejects_on_the_last_round():
+    desk = _FakeDesk()                                         # canned critic answer: accept
+    out = critic.run(desk, critic_state(revisions=2, plan={**critic_state()["plan"], "confidence": 0.50}))
+    assert out["verdict"]["verdict"] == "reject"
+    assert out["verdict"]["rule_flags"] == ["LOW_CONFIDENCE"]
 
 
 def test_critic_prompt_carries_the_previous_verdict(monkeypatch):

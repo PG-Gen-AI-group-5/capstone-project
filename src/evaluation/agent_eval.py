@@ -28,7 +28,8 @@ NO_CRITIC_RUN = "abl_no_critic"
 ABLATION_NOTE = "same days, no exit monitor, backtested from first to last common day"
 EQUITY_RUNS = (("agents_test", "agents_test"), ("baseline_buy_hold", "buy_hold"),
                ("baseline_nifty50", "nifty50"), ("baseline_arima", "arima"),
-               ("baseline_tft", "tft"), ("baseline_setups_only", "setups_only"))
+               ("baseline_tft", "tft"), ("baseline_setups_only", "setups_only"),
+               ("baseline_setups_top3", "setups_top3"))
 
 
 # ---------------------------------------------------------------- files and outcomes

@@ -19,26 +19,52 @@ from src.store.pit import PITStore, as_of_for
 from src.tracing.writer import TraceWriter
 
 ABLATIONS = {"full", "no_evidence", "single_analyst", "no_critic", "no_memory", "masked"}
-# first words too generic to stand in for a company name on their own (the full name is still masked)
-GENERIC_WORDS = {"india", "indian", "bank", "state", "power", "life"}
+# group words masked only when they are the first word of this stock's own name
+GROUP_WORDS = {"tata", "adani", "bajaj", "bharat", "hindustan", "mahindra",
+               "reliance", "hdfc", "icici", "kotak", "larsen"}
 NAME_SUFFIX = re.compile(r"\s+(?:limited|ltd\.?)$", re.IGNORECASE)
 
 
+def _variant(value: str, case_sensitive: bool) -> str:
+    """One masked variant: escaped, '&' also as '&amp;' or ' and ', and a safe trailing boundary.
+
+    The boundary is a lookahead when the variant ends in a non-word character (e.g. ")"), and it never
+    consumes a possessive "'s", so "Reliance's" becomes "Company X's"."""
+    body = re.escape(value)
+    if "&" in value:
+        body = body.replace(re.escape("&"), r"(?:&amp;|&| and )")
+    left = r"\b" if (value[0].isalnum() or value[0] == "_") else r"(?<!\w)"
+    right = r"\b" if (value[-1].isalnum() or value[-1] == "_") else r"(?!\w)"
+    body = left + body + right
+    return f"(?-i:{body})" if case_sensitive else f"(?i:{body})"
+
+
+def _split(value: str, pattern: str) -> set[str]:
+    return {p.strip() for p in re.split(pattern, value or "") if p.strip()}
+
+
 @lru_cache(maxsize=256)
-def mask_pattern(name: str, symbol: str) -> re.Pattern:
-    """Case-insensitive pattern for every name a record can use for this stock, longest variant first."""
+def mask_pattern(name: str, symbol: str, aliases: str = "", old_symbols: str = "") -> re.Pattern:
+    """Pattern for every name a record can use for this stock, longest variant first.
+
+    A bare symbol that is a common English word (<= 4 letters, e.g. "OIL", "IDEA") is matched only
+    in upper case; every other variant is case-insensitive."""
     full = (name or "").strip()
     stem = NAME_SUFFIX.sub("", full).strip()
-    variants = [symbol, full, stem]
+    variants = {symbol, full, stem}
     if stem and stem != full:
-        variants += [f"{stem} Limited", f"{stem} Ltd"]
+        variants |= {f"{stem} Limited", f"{stem} Ltd"}
+    variants |= _split(aliases, ";")
+    variants |= _split(old_symbols, r"[;,]")
     first = stem.split()[0] if stem else ""
-    if len(first) >= 4 and first.lower() not in GENERIC_WORDS:
-        variants.append(first)
-    parts = sorted({v.rstrip(".") for v in variants if v}, key=len, reverse=True)
+    if first.lower() in GROUP_WORDS:
+        variants.add(first)
+    parts = sorted({v.rstrip(".") for v in variants if v}, key=lambda v: (-len(v), v))
     if not parts:
         return re.compile(r"(?!)")                       # no name to hide: never matches
-    return re.compile(r"\b(?:" + "|".join(re.escape(p) for p in parts) + r")\b", re.IGNORECASE)
+    common_word_symbol = len(symbol) <= 4 and symbol.isalpha()
+    branches = [_variant(p, case_sensitive=common_word_symbol and p == symbol) for p in parts]
+    return re.compile("|".join(branches))
 
 
 @dataclass
@@ -62,6 +88,8 @@ class Desk:
         self.catalysts = Catalysts(self.cfg, self.store)
         u = universe(self.cfg)
         self.names = dict(zip(u["symbol"], u["company_name"]))
+        self.aliases = dict(zip(u["symbol"], u["aliases"].fillna("")))
+        self.old_symbols = dict(zip(u["symbol"], u["old_symbols"].fillna("")))
         self.sectors = dict(zip(u["symbol"], u["industry"]))
         self.version = self.cfg["agents"]["prompt_version"]
         self.trace = TraceWriter(self.run_dir, self.run_id)
@@ -93,10 +121,11 @@ class Desk:
         return "XXXX" if self.ablation == "masked" else symbol
 
     def mask(self, text: str, symbol: str) -> str:
-        """Hidden-name test (task 18.6): remove every name the record can use for this stock, case-insensitively."""
+        """Hidden-name test (task 18.6): remove every name the record can use for this stock."""
         if self.ablation != "masked":
             return text
-        return mask_pattern(self.names.get(symbol, ""), symbol).sub("Company X", text)
+        return mask_pattern(self.names.get(symbol, ""), symbol,
+                            self.aliases.get(symbol, ""), self.old_symbols.get(symbol, "")).sub("Company X", text)
 
     def date_label(self, trade_date) -> str:
         return "day D" if self.ablation == "masked" else str(pd.Timestamp(trade_date).date())
