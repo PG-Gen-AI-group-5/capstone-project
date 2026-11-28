@@ -1,0 +1,276 @@
+/* A4 report stylesheet. Printed by Chrome with CSS page size. */
+
+@page {
+  size: A4;
+  margin: 18mm 18mm 20mm 18mm;
+}
+
+html {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 10.5pt;
+  line-height: 1.31;
+  color: #1a1a1a;
+  margin: 0;
+  text-align: justify;
+  hyphens: auto;
+}
+
+p {
+  margin: 0 0 3.6pt 0;
+  orphans: 2;
+  widows: 2;
+}
+
+h1 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15pt;
+  font-weight: bold;
+  color: #1f3a5f;
+  margin: 0 0 4.5pt 0;
+  padding-bottom: 2.2pt;
+  border-bottom: 1.2pt solid #1f3a5f;
+  page-break-after: avoid;
+  text-align: left;
+}
+
+h1.nonum {
+  font-size: 17pt;
+  margin-bottom: 12pt;
+}
+
+h2 {
+  font-size: 11.5pt;
+  font-weight: bold;
+  color: #1f3a5f;
+  margin: 7pt 0 2.6pt 0;
+  page-break-after: avoid;
+  text-align: left;
+}
+
+h3 {
+  font-size: 10.5pt;
+  font-weight: bold;
+  margin: 8pt 0 3pt 0;
+  page-break-after: avoid;
+}
+
+ol, ul {
+  margin: 0 0 6pt 0;
+  padding-left: 16pt;
+}
+
+li {
+  margin-bottom: 1.2pt;
+  text-align: justify;
+}
+
+strong {
+  font-weight: bold;
+}
+
+em {
+  font-style: italic;
+}
+
+/* ---------- cover ---------- */
+
+.cover {
+  height: 245mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: left;
+}
+
+.cover-kicker {
+  font-size: 11pt;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #5a6b80;
+  margin-bottom: 14mm;
+}
+
+.cover-title {
+  font-size: 23pt;
+  line-height: 1.28;
+  font-weight: bold;
+  color: #1f3a5f;
+  border: none;
+  margin: 0 0 6mm 0;
+  padding: 0;
+  text-align: left;
+}
+
+.cover-rule {
+  width: 46mm;
+  height: 1.6pt;
+  background: #1f3a5f;
+  margin: 0 0 10mm 0;
+}
+
+table.cover-team {
+  width: 100%;
+  font-size: 10pt;
+  margin-bottom: 12mm;
+}
+
+table.cover-team td {
+  border: none;
+  padding: 1.6pt 0;
+  vertical-align: top;
+}
+
+table.cover-team td:first-child {
+  width: 52mm;
+  font-weight: bold;
+  color: #1f3a5f;
+}
+
+.cover-date {
+  font-size: 11pt;
+  color: #333333;
+}
+
+/* ---------- page control ---------- */
+
+.pb {
+  page-break-after: always;
+  height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- tables ---------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 8.9pt;
+  line-height: 1.26;
+  margin: 2.5pt 0 5.5pt 0;
+  page-break-inside: auto;
+}
+
+th {
+  text-align: left;
+  font-weight: bold;
+  background: #eef1f5;
+  color: #1f3a5f;
+  border-top: 0.8pt solid #1f3a5f;
+  border-bottom: 0.6pt solid #1f3a5f;
+  padding: 1.9pt 3.4pt;
+}
+
+thead {
+  display: table-header-group;
+}
+
+tr {
+  page-break-inside: avoid;
+  page-break-after: auto;
+}
+
+td {
+  hyphens: manual;
+  border-bottom: 0.4pt solid #c9cfd8;
+  padding: 1.7pt 3.4pt;
+  vertical-align: top;
+  text-align: left;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0.8pt solid #1f3a5f;
+}
+
+/* contribution table */
+
+table.contrib {
+  font-size: 9.2pt;
+  line-height: 1.38;
+  margin-top: 8pt;
+}
+
+table.contrib td {
+  padding: 4.2pt 4pt;
+}
+
+table.contrib th:nth-child(1) { width: 23mm; }
+table.contrib th:nth-child(2) { width: 30mm; }
+table.contrib th:nth-child(4) { width: 18mm; }
+
+table.contrib td:first-child {
+  font-weight: bold;
+  color: #1f3a5f;
+}
+
+table.contrib td:last-child {
+  white-space: nowrap;
+}
+
+/* table of contents */
+
+table.toc {
+  font-size: 10pt;
+  margin-top: 2pt;
+  table-layout: fixed;
+}
+
+table.toc td {
+  border-bottom: 0.3pt dotted #b7bfca;
+  padding: 3.2pt 2pt;
+}
+
+table.toc td.toc-n {
+  width: 16mm;
+  color: #5a6b80;
+}
+
+table.toc td.toc-n.sub {
+  padding-left: 8mm;
+}
+
+table.toc td.toc-p {
+  width: 12mm;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+table.toc tr:last-child td {
+  border-bottom: none;
+}
+
+/* ---------- figures ---------- */
+
+figure {
+  margin: 4pt 0 7pt 0;
+  page-break-inside: avoid;
+  text-align: center;
+}
+
+img {
+  max-width: 100%;
+  max-height: 57mm;
+  display: block;
+  margin: 0 auto 3pt auto;
+}
+
+p img {
+  margin: 6pt auto 2pt auto;
+}
+
+p:has(> img) {
+  text-align: center;
+  page-break-inside: avoid;
+}
+
+figcaption {
+  font-size: 8.5pt;
+  font-style: italic;
+  color: #444444;
+  text-align: center;
+}
