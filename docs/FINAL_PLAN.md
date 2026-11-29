@@ -1,5 +1,20 @@
 # Final submission plan (deadline 30 Nov 2026)
 
+> **Final status, 29 Nov 2026: complete.** Every phase below was built, reviewed and run. Sections 2–4 are kept as the
+> plan written on 28 Nov; this box is the current state.
+>
+> | Phase | Result |
+> |---|---|
+> | 1 Foundations | Point-in-time readers, setups, catalyst calendar, event memory, retrieval, backtester — all tested |
+> | 2 Agents | 7 agents on Vertex AI Gemini 2.5, LangGraph flow, traces, Critic with 7 coded rules, runner with resume |
+> | 3 Runs | Calibration (Feb–Jun 2025, 149 plans), test (Jul 2025 – Nov 2026, 497 plans), 5 ablations, hidden-name test, Gemini 3.7 Flash comparison; LLM spend ≈ ₹919 of ₹1,400 |
+> | 4 Evaluation | Baselines on the test window, v2 rules fixed before scoring, significance tests, cost sensitivity, Critic effect, calibration, explanation checks, v3 search (no rule passed), notebook 16 |
+> | 5 Delivery | Report PDF (12 pages), slides (17), README help file, Docker, dataset zip; checklist in `docs/SUBMISSION.md` |
+>
+> Tests: `pytest` 209 passed, `ruff check src tests` clean. All work is in PR #2.
+> Headline: the agents do not beat buy-and-hold after costs (Sharpe gap −1.71, 95% CI −3.33 to −0.20); v2 lifted
+> the agents' win rate from 40.4% to 45.6% and the price-only rule's to 50.2%.
+
 Written 28 Nov 2026 from a full read of the repo, `WORK_PLAN.md`, the project brief and the submission guideline.
 Status is backed by what exists in the repo and what runs, not by intent.
 
@@ -15,7 +30,7 @@ The brief listed four loose duties. Hardened, each has an owned package, an outp
 | R2 | Baselines turned into trade signals with one shared rule (p_up threshold tuned on 2023 only, ATR stop/target) | `src/backtest/signals.py` | Every baseline and the agents go through the same backtester |
 | R3 | Walk-forward backtester with Indian costs: STT, exchange charges, SEBI fee, stamp duty, GST, DP charge; entry at the 09:15 open; stop/target/time exits; stop first when both hit on one day; gap through stop fills at the open; no fill on a locked (circuit) open; split-safe fills | `src/backtest/` | Hand-calculated trades and a broker-calculator cost case pass in `tests/test_backtest.py` |
 | R4 | Portfolio: ₹10 lakh capital, 1% risk per trade, max 10 open positions, max 20% per position; daily equity curve and trade journal | `data/runs/<run_id>/{trades,equity}.parquet` | Equity never negative; cash + positions reconcile every day (test) |
-| R5 | Critic agent: 6 rule checks with codes (look-ahead, missing/fake citation, R:R < 1.5, catalyst inside the hold, overconfidence vs calibration, prices outside code limits) + an LLM review; verdict accept / revise / reject; max 2 revise rounds | `src/agents/critic.py` | Each rule has a test; a planted future document is rejected |
+| R5 | Critic agent: 7 rule checks with codes (LOOKAHEAD, FAKE_CITATION, NO_CITATION, LOW_RR, CATALYST_IN_HOLD, OVERCONFIDENT, LOW_CONFIDENCE) + an LLM review; verdict accept / revise / reject; max 2 revise rounds | `src/agents/critic.py` | Each rule has a test; a planted future document is rejected |
 | R6 | Metrics: accuracy, F1, Brier, vol MAE/RMSE; win rate, profit factor, Sharpe, max drawdown, CAGR, exposure; block-bootstrap 95% intervals | `src/evaluation/` | Metric functions tested; every headline number has an interval |
 | R7 | Ablation: full system vs price-only (setups, no LLM), no news/evidence, single analyst (no debate), no critic, no memory | `data/runs/ablation_*` + `report/figures/eval/ablation.csv` | One table, same stocks and days |
 | R8 | Confidence calibration: Platt scaling fitted on the calibration window, applied to the test window; reliability curve | `src/evaluation/calibration.py` | Brier before vs after on the test window |

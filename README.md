@@ -12,12 +12,16 @@ Tasks and open items: [WORK_PLAN.md](WORK_PLAN.md).
 
 | Member | Role | Owns |
 | --- | --- | --- |
+| Jithu Tagore | Project lead, agent architecture | `src/graph`, `src/tracing`, Planner and Exit Monitor, Docker, CI |
+| Rudresh Narwal | Modelling, evaluation and agent integration | `src/models`, `src/backtest`, `src/evaluation`, `src/run.py`, `src/llm`, Critic agent |
 | Sruthi Narayanan | Data engineering | `src/ingest`, `src/store`, `src/catalysts`, data-quality checks |
 | Mridul Shan | Retrieval | `src/retrieval`, `src/memory`, the Retriever agent |
 | Reventh Noel | Analysis and forecasting | setups, Bull and Bear agents, Forecaster, `TradePlan` |
-| Rudresh Narwal | Modelling and evaluation | `src/models`, `src/backtest`, `src/evaluation`, Critic agent |
-| Jithu Tagore | Lead, agent architecture | `src/graph`, `src/tracing`, Planner and Exit Monitor, Docker, CI |
 | Guru Raghavendran | Dashboard and report | `src/dashboard`, explanation study, `report/` |
+
+Submission files: [report/Agentic_Swing_Trade_Report.pdf](report/Agentic_Swing_Trade_Report.pdf) (report),
+[report/Agentic_Swing_Trade_Presentation.pptx](report/Agentic_Swing_Trade_Presentation.pptx) (slides),
+[docs/SUBMISSION.md](docs/SUBMISSION.md) (checklist).
 
 ## 2. Prerequisites
 
@@ -134,17 +138,27 @@ ruff check src tests
 
 `python -m src.evaluation.agent_eval` skips a part with a message when its run is missing, so it is safe to run before the agents have finished.
 
-Ablations. `full`, `no_critic` and `price_only` need no new LLM calls: they are read from `agents_test` and `baseline_setups_only`. The others are separate runs on the same stocks and days:
+Ablations run on a sample of the test window (1 Jul – 31 Oct 2025), on the same stocks and days as `agents_test`.
+`full` and `price_only` are read from `agents_test` and `baseline_setups_top3`; the others are separate runs
+(the run id defaults to `abl_<ablation>`):
 
 ```
-python -m src.run range --run-id abl_no_evidence --ablation no_evidence \
-    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
-python -m src.run range --run-id abl_no_memory --ablation no_memory \
-    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
-python -m src.run range --run-id abl_single_analyst --ablation single_analyst \
-    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
-python -m src.run range --run-id abl_masked --ablation masked \
-    --picks-from agents_test --start 2025-07-01 --end 2025-09-30
+for a in no_critic single_analyst no_memory no_evidence masked; do
+  python -m src.run range --ablation $a --picks-from agents_test --start 2025-07-01 --end 2025-10-31
+done
+```
+
+Strategy rules and the model comparison (no extra LLM calls except the Gemini 3.7 run):
+
+```
+python -m src.evaluation.compare                      # baselines on the test window, incl. setups_top3 and its v2
+python -m src.evaluation.search_v3                    # 96-rule search on 2016-2022 only (strict criteria)
+python -m src.evaluation.search_v3 --relaxed          # the disclosed relaxed protocol (docs/STRATEGY_V3.md)
+python -m src.run range --start 2026-04-01 --end 2026-11-06 --picks-from agents_test \
+    --model gemini-3.7-flash --run-id agents_test_g37 # after Gemini 3.7's March 2026 cutoff
+python -m src.run backtest --run-id agents_test_g37
+python -m src.evaluation.agent_eval                   # every table and figure in report/figures/eval/
+python report/build_report.py && python report/build_slides.py   # rebuild the PDF and the slides
 ```
 
 `--picks-from` uses the same stocks and days as the full run; `--window` and `--start/--end` are not combined, because a window replaces the dates.
@@ -186,7 +200,10 @@ In git, so a clone runs without downloading anything:
 
 Produced by the commands above, git-ignored: `data/raw/` (raw downloads), `data/derived/` (stage tables), `data/models/` (trained folds), `data/vector/` (embeddings), `data/cache/` (LLM responses), `data/runs/` (agent runs and backtests), `data/market.duckdb`.
 
-Dataset link: `<DATASET_LINK>` — a zipped copy of `data/derived/` and `data/runs/` (every stage table, model forecast and agent run used in the report), plus a snapshot of `data/lake/`.
+Dataset link: `<DATASET_LINK>` (Google Drive, 115 MB zip). It holds `data/lake/`, `data/manual/`, `data/derived/`
+(every stage table and model forecast), `data/runs/` (every agent run, baseline, trace and backtest used in the report),
+`data/cache/` (the LLM response cache, so agent runs replay at no cost), `data/vector/`, `data/models/` and
+`data/ingest.sqlite`. Unzip it at the repository root so the folders land in `data/`.
 
 ## 8. Outputs
 
@@ -203,7 +220,12 @@ Dataset link: `<DATASET_LINK>` — a zipped copy of `data/derived/` and `data/ru
 
 `data/runs/baseline_<name>/` hold the same backtest files for the baselines and benchmarks.
 
-`report/figures/eval/`: `main_results.csv`, `baselines_test.csv`, `direction_test.csv`, `ablation.csv`, `calibration.csv`, `calibration_summary.csv`, `calibration.png`, `hidden_name.csv`, `explain_checks.csv`, `explain_summary.csv`, `rating_sheet.csv` (with `rating_rubric.md`), `equity_curves.png`.
+`report/figures/eval/`: `main_results.csv`, `baselines_test.csv`, `direction_test.csv`, `v1_vs_v2.csv`,
+`significance.csv`, `cost_sensitivity.csv`, `critic_effect.csv`, `ablation.csv`, `calibration.csv`,
+`calibration_summary.csv`, `hidden_name.csv`, `explain_checks.csv`, `explain_summary.csv`, `model_comparison.csv`,
+`v3_search.csv`, `v3_confirm.csv`, `rating_sheet.csv` (with `rating_rubric.md`) and the figures
+`equity_curves.png`, `v1_v2_equity.png`, `cost_sensitivity.png`, `critic_effect.png`, `calibration.png`.
+Notebook `notebooks/models/16_agent_evaluation.ipynb` shows them in order and ends with numbered findings.
 Notebooks 10–15 write the model figures to `report/figures/models/`.
 
 ## 9. LLM cost control
@@ -239,10 +261,32 @@ ruff check src tests
 
 The tests cover the price adjustment, point-in-time readers (a record planted after `as_of` must never be returned), features and labels, every model, the backtest costs and fills, the agent nodes and each Critic rule, evaluation, the CLI and the dashboard loaders. No test calls an LLM; `tests/` mirrors `src/`.
 
-## 12. Known limitations
+## 12. Results (test window 1 Jul 2025 – 6 Nov 2026, after Indian costs)
+
+| Strategy | Trades | Win rate | Profit factor | Sharpe | Total return |
+| --- | --- | --- | --- | --- | --- |
+| Agents v1 | 198 | 40.4% | 0.68 | −1.47 | −15.7% |
+| Agents v2 (rules fixed before scoring) | 158 | 45.6% | 0.69 | −1.35 | −12.6% |
+| Price-only setups top-3, v2 | 267 | 50.2% | 0.87 | −0.60 | −8.6% |
+| ARIMA (best price model) | 74 | 43.2% | 0.90 | −0.34 | −2.5% |
+| Equal-weight buy-and-hold | – | – | – | 0.22 | +2.6% |
+| Nifty 50 | – | – | – | −0.06 | −2.0% |
+
+- The agents do not beat buy-and-hold after costs; the Sharpe gap is −1.71 (95% CI −3.33 to −0.20). Against the
+  other baselines the difference is not significant on this window.
+- Removing the evidence hurts most (win rate 28%); removing the Critic nearly doubles the loss.
+- Quotes are exact in 100% of citations; masking company names and dates does not change direction accuracy.
+- No rule found on 2016–2022 made money with a win rate above 52%; the relaxed candidate failed its Feb–Jun 2025
+  check and was not scored ([docs/STRATEGY_V3.md](docs/STRATEGY_V3.md)).
+- Gemini 3.7 Flash did worse than Gemini 2.5 on the same 218 plans (win rate 33.7% vs 44.9%).
+- LLM spend for every run in the report: about ₹919 of the ₹1,400 cap.
+
+## 13. Known limitations
 
 - Survivorship bias: the universe is the current Nifty 50 list, applied to the whole history.
 - No GDELT news history and no FII/DII history; results announcements have dates but no numbers, so the event memory of past reactions replaces a results surprise.
 - The agent test window is about 16 months, so bootstrap intervals are wide.
 - The LLM may know facts after its documented January 2025 cutoff. The hidden-name test (company name and dates masked) measures the effect; it is reported, not assumed away.
 - The backtest is long-only; bearish calls are scored for direction only, because cash-market shorts cannot be held overnight.
+- Strategy v2 was written after the v1 test results were known; it was chosen only from earlier data and scored once
+  ([docs/STRATEGY_V2.md](docs/STRATEGY_V2.md)).
