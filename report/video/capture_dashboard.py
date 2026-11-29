@@ -3,8 +3,8 @@
     .venv/bin/streamlit run src/dashboard/app.py --server.headless true --server.port 8599
     .venv/bin/python report/video/capture_dashboard.py      # -> report/video/build/dashboard_walkthrough.mp4
 
-Pages in order: Overview, Trade plans, Agent trace, Trade journal, Event timeline, Calibration and ablation,
-Data status. Recorded at 1920x1080 with the installed Chrome; the cursor is highlighted so clicks are visible.
+Pages in order: Start here, Run the desk (Step 1 and Step 2 on a cached day, so no LLM cost), Results, Explain a
+plan, Trade journal, Evaluation, Data status. Recorded at 1920x1080 with the installed Chrome; the cursor is highlighted so clicks are visible.
 """
 from __future__ import annotations
 
@@ -115,97 +115,69 @@ def open_expander(page: Page, text: str) -> None:
     click(page, page.get_by_text(text, exact=False))
 
 
-def scene_overview(page: Page) -> None:
-    pause(page, 2.0)
-    select(page, "Agent run", "agents_test", settle=4.0)
-    pause(page, 5.0)
-    slow_scroll(page, 520, steps=8, wait=0.4)
-    pause(page, 5.0)
-    slow_scroll(page, -520, steps=6, wait=0.25)
-    pause(page, 1.5)
+def look(page: Page, down: int, back: bool = True, hold: float = 4.0) -> None:
+    """Read a page: pause, scroll down slowly, pause, optionally scroll back to the top."""
+    pause(page, hold)
+    if down:
+        slow_scroll(page, down, steps=max(6, down // 90), wait=0.45)
+        pause(page, hold)
+        if back:
+            slow_scroll(page, -down, steps=6, wait=0.25)
+            pause(page, 1.0)
 
 
-def scene_plans(page: Page) -> None:
-    nav(page, "Trade plans")
-    select(page, "Agent run", "agents_test", settle=3.5)
-    multiselect(page, "Symbol", "BHARTIARTL")
-    for _ in range(3):
-        page.keyboard.press("Escape")
-        pause(page, 0.3)
-    click(page, page.get_by_role("heading", name="Trade plans"))
-    pause(page, 1.0)
-    if page.get_by_role("option").count():
-        click(page, page.get_by_role("heading", name="Trade plans"))
-        pause(page, 1.0)
+def scene_start(page: Page) -> None:
     pause(page, 3.0)
-    exp = page.locator('[data-testid="stExpander"]').filter(has_text="2025-10-29").first
-    click(page, exp.locator("summary"))
-    pause(page, 7.0)
-    slow_scroll(page, 220, steps=6, wait=0.5)
-    pause(page, 5.0)
+    look(page, 1500, back=True, hold=4.5)
 
 
-def scene_trace(page: Page) -> None:
-    nav(page, "Agent trace")
-    select(page, "Run", "agents_test", settle=3.0)
-    select(page, "Plan", "2025-10-29-BHARTIARTL", settle=3.0, search="2025-10-29")
-    pause(page, 4.0)
-    slow_scroll(page, 1100, steps=9, wait=0.4)
-    pause(page, 2.5)
-    slow_scroll(page, 1100, steps=9, wait=0.4)
-    pause(page, 2.5)
-    click(page, page.get_by_role("heading", name="Critic"))
-    pause(page, 5.0)
-
-
-def scene_timeline(page: Page) -> None:
-    nav(page, "Event timeline")
-    select(page, "Symbol", "BHARTIARTL", settle=3.0)
-    set_date(page, "start", 1, 9, 2025)
-    set_date(page, "end", 30, 11, 2025)
-    click(page, page.get_by_role("heading", name="Event timeline"))
-    pause(page, 3.5)
-    select(page, "Run for entries and exits", "agents_test", settle=4.0)
-    slow_scroll(page, -260, steps=5, wait=0.25)
-    pause(page, 6.0)
-
-
-def scene_eval(page: Page) -> None:
-    nav(page, "Calibration and ablation")
-    pause(page, 5.0)
-    slow_scroll(page, 620, steps=10, wait=0.45)
-    pause(page, 4.0)
-    slow_scroll(page, 620, steps=10, wait=0.45)
-    pause(page, 4.0)
-    slow_scroll(page, 500, steps=8, wait=0.45)
+def scene_run(page: Page) -> None:
+    nav(page, "1 · Run the desk")
     pause(page, 3.0)
+    click(page, page.get_by_role("button", name="Step 1 · Find setups"))
+    pause(page, 5.0)
+    slow_scroll(page, 450, steps=6, wait=0.4)
+    pause(page, 4.0)
+    slow_scroll(page, -450, steps=5, wait=0.25)
+    click(page, page.get_by_role("button", name="Step 2 · Run agents"))
+    pause(page, 12.0)
+    look(page, 1800, back=False, hold=4.0)
+
+
+def scene_results(page: Page) -> None:
+    nav(page, "2 · Results")
+    look(page, 1600, back=False, hold=5.0)
+
+
+def scene_explain(page: Page) -> None:
+    nav(page, "3 · Explain a plan")
+    pause(page, 3.0)
+    look(page, 3200, back=False, hold=4.0)
 
 
 def scene_journal(page: Page) -> None:
-    nav(page, "Trade journal")
-    select(page, "Run", "agents_test", settle=4.0)
-    pause(page, 5.0)
-    slow_scroll(page, 700, steps=10, wait=0.45)
-    pause(page, 5.0)
-    slow_scroll(page, -700, steps=6, wait=0.3)
-    pause(page, 1.5)
+    nav(page, "4 · Trade journal")
+    look(page, 900, back=False, hold=4.0)
+
+
+def scene_eval(page: Page) -> None:
+    nav(page, "5 · Evaluation")
+    look(page, 4200, back=False, hold=3.5)
 
 
 def scene_status(page: Page) -> None:
-    nav(page, "Data status")
-    pause(page, 8.0)
-    slow_scroll(page, 480, steps=10, wait=0.55)
-    pause(page, 7.0)
+    nav(page, "6 · Data status")
+    look(page, 1200, back=False, hold=4.0)
 
 
 SCENES = [
-    ("dash_a_overview", scene_overview),
-    ("dash_b_plans", scene_plans),
-    ("dash_c_trace", scene_trace),
-    ("dash_c2_journal", scene_journal),
-    ("dash_d_timeline", scene_timeline),
-    ("dash_e_eval", scene_eval),
-    ("dash_f_status", scene_status),
+    ("start_here", scene_start),
+    ("run_desk", scene_run),
+    ("results", scene_results),
+    ("explain_plan", scene_explain),
+    ("trade_journal", scene_journal),
+    ("evaluation", scene_eval),
+    ("data_status", scene_status),
 ]
 
 

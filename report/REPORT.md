@@ -141,7 +141,7 @@ Procedural discipline matters most. Strategy v2 was written and committed before
 
 # 7. Experiments and Implementation Details
 
-The system is Python 3.11 with pandas and NumPy, DuckDB and Parquet for storage (no server), LangGraph for orchestration, the Vertex AI SDK for Gemini, Streamlit for the dashboard and pytest for tests. The suite holds 205 tests, all offline on small synthetic fixtures; no test calls a language model. Tests cover price adjustment, point-in-time readers, features and labels, every model, backtest costs and fills, each agent node, each Critic rule, evaluation, the CLI and the dashboard loaders.
+The system is Python 3.11 with pandas and NumPy, DuckDB and Parquet for storage (no server), LangGraph for orchestration, the Vertex AI SDK for Gemini, Streamlit for the dashboard and pytest for tests. The suite holds 227 tests, all offline on small synthetic fixtures; no test calls a language model. Tests cover price adjustment, point-in-time readers, features and labels, every model, backtest costs and fills, each agent node, each Critic rule, evaluation, the CLI and the dashboard loaders.
 
 | Run | Window | Decision days | Plans | Filled trades |
 |---|---|---|---|---|
@@ -151,11 +151,11 @@ The system is Python 3.11 with pandas and NumPy, DuckDB and Parquet for storage 
 | `agents_test_g37` | 1 Apr – 6 Nov 2026, Gemini 3.7 Flash | 75 | 218 | 89 |
 | `abl_no_evidence`, `abl_no_memory`, `abl_single_analyst`, `abl_no_critic`, `abl_masked` | 1 Jul – 31 Oct 2025 | 43 | 129 each | 25–87 |
 
-Cost control is part of the design, because a multi-agent system makes about eight model calls per candidate. Every response is cached on disk in SQLite, keyed by model, prompt, schema and temperature, so a repeated call is free and re-runs, the dashboard and the what-if page cost nothing. A hard cap of ₹1,400 is checked before every call and the client raises rather than overspending. Volume is three picks per day, every second trading day, with 16 parallel calls; plans for a day are independent, so days and stocks run in parallel and the backtester replays them sequentially. Total spend across all runs, including the Gemini 3.7 comparison, was ₹918.85 of the ₹1,400 cap.
+Cost control is part of the design, because a multi-agent system makes about eight model calls per candidate. Every response is cached on disk in SQLite, keyed by model, prompt, schema and temperature, so a repeated call is free and re-runs and dashboard replays cost nothing. A hard cap of ₹1,400 is checked before every call and the client raises rather than overspending. Volume is three picks per day, every second trading day, with 16 parallel calls; plans for a day are independent, so days and stocks run in parallel and the backtester replays them sequentially. Total spend across all runs, including the Gemini 3.7 comparison, was ₹918.85 of the ₹1,400 cap.
 
-The Streamlit dashboard reads only `data/` and `report/figures/eval/` and presents the equity curve against the baselines, the trade journal, plan cards with evidence and citations, the full agent trace for any plan, the event timeline, calibration and ablation pages, and a data-status page. The pipeline is reproducible from the README, from the DuckDB views and stage tables through model training, the agent runs, the backtest and the evaluation scripts.
+The Streamlit dashboard has seven pages in reading order: *Start here*, *Run the desk* (pick a day after the model's cutoff, list its setups, then run the agents live and watch each step; a day already run replays from the cache at no cost), *Results*, *Explain a plan* (evidence, debate, Critic verdict and price chart), *Trade journal*, *Evaluation* and *Data status*. The pipeline is reproducible from the README.
 
-![Figure 5. Dashboard Overview for `agents_test`: metrics, Sharpe interval and equity against the baselines.](figures/dashboard.png)
+![Figure 5. Run the desk for 29 October 2025: the day replays from the cache and produces the worked-example plan.](figures/dashboard.png)
 
 # 8. Results
 
@@ -268,7 +268,7 @@ The example is representative rather than flattering: a real plan, a real debate
 
 # 9. Concluding Remarks
 
-1. **A complete, leakage-controlled multi-agent system was built and scored.** Seven agents, 497 test-window plans, 168 decision days, 198 filled trades, ₹918.85 of model spend against a ₹1,400 cap and 205 passing tests, on a point-in-time store whose readers are tested to reject any record published after the forecast time.
+1. **A complete, leakage-controlled multi-agent system was built and scored.** Seven agents, 497 test-window plans, 168 decision days, 198 filled trades, ₹918.85 of model spend against a ₹1,400 cap and 227 passing tests, on a point-in-time store whose readers are tested to reject any record published after the forecast time.
 2. **The agents do not beat buy-and-hold after costs.** Agents v1 returned −15.7% against +2.5% for equal-weight buy-and-hold, with a Sharpe difference of −1.71 and a 95% interval of [−3.33, −0.20] that excludes zero. Against ARIMA, the TFT, the Nifty 50 and the setup rules the difference is not significant on this window.
 3. **Execution geometry changes the win rate, not the sign.** The v2 rules, fixed before scoring, raised the agents' win rate from 40.4% to 45.6% and the price-only rule's from 41.4% to 50.2%, and cut the losses, but profit factor stayed below 1.0 in both cases.
 4. **Costs decide the sign for the price-only rule.** Setups top-3 v2 goes from +3.8% at zero cost to −8.6% at real cost, with a break-even multiplier of 0.309.

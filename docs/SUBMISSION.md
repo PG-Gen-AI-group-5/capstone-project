@@ -6,7 +6,7 @@
 | B. Presentation | 17 slides in the same order as the report; 6 members × 2 minutes; speaker notes on every slide naming the presenter and timing. | [report/Agentic_Swing_Trade_Presentation.pptx](../report/Agentic_Swing_Trade_Presentation.pptx) |
 | C. Code | Seven agents on LangGraph, point-in-time data store, retrieval, backtester with Indian costs, evaluation, Streamlit dashboard, Docker; 209 tests. | This repository ([PR #2](https://github.com/PG-Gen-AI-group-5/capstone-project/pull/2)) |
 | D. Dataset | Zip of the data lake, derived tables, model forecasts, every agent run and trace, LLM cache and embeddings (115 MB). Shared as "anyone with the link can view". | `<DATASET_LINK>` |
-| Dashboard walkthrough (extra) | 4-minute screen recording of the live dashboard: overview against the baselines, trade plans, the agent trace of one plan, trade journal, event timeline, calibration and ablation, data status. 1080p MP4, 11 MB. | `<VIDEO_LINK>` |
+| Dashboard walkthrough (extra) | 3-minute screen recording of the dashboard: Start here, a live Run the desk for 29 Oct 2025 (setups, then the agents), Results, Explain a plan, Trade journal, Evaluation, Data status. 1080p MP4, 17 MB. | `<VIDEO_LINK>` |
 | E. Help file | Code flow, steps to run, module guide, prerequisites and dependencies, results, limitations. | [README.md](../README.md) |
 
 ## Before submitting

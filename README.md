@@ -22,7 +22,7 @@ Tasks and open items: [WORK_PLAN.md](WORK_PLAN.md).
 Submission files: [report/Agentic_Swing_Trade_Report.pdf](report/Agentic_Swing_Trade_Report.pdf) (report),
 [report/Agentic_Swing_Trade_Presentation.pptx](report/Agentic_Swing_Trade_Presentation.pptx) (slides),
 [docs/SUBMISSION.md](docs/SUBMISSION.md) (checklist).
-Dashboard walkthrough (4-minute screen recording; shared with the dataset): `<VIDEO_LINK>`. Re-record it with
+Dashboard walkthrough (3-minute screen recording; shared with the dataset): `<VIDEO_LINK>`. Re-record it with
 `python report/video/capture_dashboard.py` while the dashboard runs on port 8599.
 
 ## 2. Prerequisites
@@ -130,7 +130,8 @@ python -m src.evaluation.agent_eval
 # 12. spend so far, per agent and model
 python -m src.run usage
 
-# 13. dashboard on http://localhost:8501 (reads data/ and report/figures/eval/ only)
+# 13. dashboard on http://localhost:8501. Start at "0 · Start here"; "1 · Run the desk" runs the agents for a
+#     chosen day (a day already run replays from the cache for free; a new day needs the Vertex key, about Rs 2-3)
 streamlit run src/dashboard/app.py
 
 # 14. tests and lint
@@ -185,7 +186,7 @@ Step 10 tunes the baseline threshold on 2023 only and trades on the agents' deci
 | `src/backtest/` | Signals, Indian costs, fills and exits, position sizing, trade journal, equity curve | `signals.py`, `costs.py`, `engine.py` |
 | `src/evaluation/` | Direction and volatility metrics, bootstrap intervals, trading metrics, comparison, ablation and explanation checks | `metrics.py`, `bootstrap.py`, `trading.py`, `compare.py`, `agent_eval.py` |
 | `src/analysis/` | Helpers for the EDA notebooks (event study, returns, inventory, macro, plots) | `event_study.py`, `returns.py`, `plots.py` |
-| `src/dashboard/` | Streamlit pages and read-only data access | `app.py`, `data.py` |
+| `src/dashboard/` | Streamlit pages: Start here, Run the desk (live agent run), Results, Explain a plan, Trade journal, Evaluation, Data status | `app.py`, `run_desk.py`, `text.py`, `data.py` |
 | `src/run.py` | Agent runs: `day`, `range`, `backtest`, `usage` | |
 | `src/config.py` | Settings from `config.yaml`, secrets from `.env`, project paths | |
 | `src/contracts.py` | Pydantic objects passed between agents; every LLM output is validated against them | |
@@ -233,7 +234,7 @@ Notebooks 10–15 write the model figures to `report/figures/models/`.
 ## 9. LLM cost control
 
 - Models: `gemini-2.5-flash-lite` for the Planner, Retriever, Bull, Bear and the Critic review; `gemini-2.5-flash` for the Forecaster (thinking off). Set in `config.yaml` under `llm.models`.
-- Every response is cached on disk in `data/cache/llm.sqlite`, keyed by model, prompt, schema and temperature. A repeated call is free, so re-runs, the dashboard and the what-if page cost nothing.
+- Every response is cached on disk in `data/cache/llm.sqlite`, keyed by model, prompt, schema and temperature. A repeated call is free, so re-runs and dashboard replays cost nothing.
 - A hard cap of ₹1,400 (`llm.budget_inr`) is checked before every call; the client raises instead of spending past it.
 - Volume is limited in `config.yaml`: at most 3 picks per day (`agents.max_picks_per_day`), every second trading day (`agents.every_nth_day`), 16 parallel calls.
 - `python -m src.run usage` prints spend per agent and model, cached versus new calls, and the remaining budget.
@@ -252,7 +253,7 @@ Add the key file path to `.env` (or put it before the command) so the read-only 
 VERTEX_KEY_FILE=/absolute/path/outside/the/repo/vertex-key.json
 ```
 
-`docker compose` refuses to start without it. The dashboard itself reads only `data/` and `report/`; the key is needed for pages and commands that make new LLM calls. `./data` and `./report` are mounted read-write so runs and figures appear on the host.
+`docker compose` refuses to start without it. The dashboard reads `data/` and `report/`; the key is needed only to run a new day on the Run the desk page and for commands that make new LLM calls. `./data` and `./report` are mounted read-write so runs and figures appear on the host.
 
 ## 11. Tests and checks
 
@@ -271,7 +272,7 @@ The tests cover the price adjustment, point-in-time readers (a record planted af
 | Agents v2 (rules fixed before scoring) | 158 | 45.6% | 0.69 | −1.35 | −12.6% |
 | Price-only setups top-3, v2 | 267 | 50.2% | 0.87 | −0.60 | −8.6% |
 | ARIMA (best price model) | 74 | 43.2% | 0.90 | −0.34 | −2.5% |
-| Equal-weight buy-and-hold | – | – | – | 0.22 | +2.6% |
+| Equal-weight buy-and-hold | – | – | – | 0.22 | +2.5% |
 | Nifty 50 | – | – | – | −0.06 | −2.0% |
 
 - The agents do not beat buy-and-hold after costs; the Sharpe gap is −1.71 (95% CI −3.33 to −0.20). Against the

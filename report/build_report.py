@@ -81,8 +81,8 @@ FIGURES = {
 }
 
 ANCHORS = {
-    ("7", "implementation"): "from the DuckDB views and stage tables",
-    ("7", "dashboard"): "The Streamlit dashboard reads only",
+    ("7", "implementation"): "The system is Python 3.11",
+    ("7", "dashboard"): "The Streamlit dashboard has seven pages",
 }
 
 # the dashboard screenshot and the two result figures are capped a little shorter so the

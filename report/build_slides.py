@@ -320,7 +320,7 @@ def s_arch(prs):
     footer(s, 6)
     notes(s, "Mridul. Five inputs feed the agent desk: features and setups, the catalyst calendar, hybrid "
              "retrieval over 16,446 indexed documents, event memory over 15,994 past announcements, and the "
-             "price models. The dashboard only reads files, so it can never change a result.")
+             "price models. The dashboard reads the same files, so it shows exactly what the report reports.")
 
 
 def s_agents(prs):
@@ -397,14 +397,14 @@ def s_impl(prs):
     textbox(s, 8.95, 1.62, 4.0, 0.3, "STACK AND COST", size=12, bold=True, color=GREY)
     bullets(s, 8.95, 2.0, 3.6, 4.4, [
         "\u20b9918.85 spent|| of a \u20b91,400 cap",
-        "205 tests, no LLM call|| in the suite",
+        "227 tests, no LLM call|| in the suite",
         "Cache + budget check|| before every call",
         "16 parallel calls||, 3 picks, every 2nd day",
         "Python 3.11, DuckDB, LangGraph, Streamlit",
     ], size=15, space=12)
     footer(s, 9)
     notes(s, "Sruthi. Spend is the honest number: \u20b9918.85 against a hard cap of \u20b91,400, including the "
-             "Gemini 3.7 comparison. Caching makes re-runs, the dashboard and the what-if page free, and the "
+             "Gemini 3.7 comparison. Caching makes re-runs and dashboard replays free, and the "
              "cap is checked before each call rather than reported afterwards.")
 
 
@@ -413,20 +413,19 @@ def s_dashboard(prs):
     title(s, "Dashboard", "Guru Raghavendran \u00b7 product")
     picture(s, REPORT / "figures" / "dashboard.png", MARGIN, 1.60, 8.15, 4.55)
     bullets(s, 9.20, 1.72, 3.35, 4.7, [
-        "Overview||: 198 trades, 40.4% win rate, profit factor 0.68",
-        "Sharpe \u22121.47||, 95% interval [\u22123.78, 0.14]",
-        "Eight pages||: plans, journal, trace, timeline, what-if, calibration, status",
-        "Read-only||: reads data/ and the evaluation CSVs, spends nothing",
+        "Start here||: what it is, headline numbers, where to look",
+        "Run the desk||: pick a day, find setups, run the agents live",
+        "Explain a plan||: evidence, debate, Critic verdict, price chart",
+        "Replays are free||: a day already run comes from the cache",
     ], size=13.5, space=13)
     textbox(s, MARGIN, 6.35, 8.15, 0.4,
-            "Any plan opens down to its debate, Critic verdict and realised trade.",
+            "Seven pages in reading order; any plan opens down to its debate and realised trade.",
             size=13, color=GREY)
     footer(s, 7)
-    notes(s, "Guru. The dashboard is a read-only reader over the same files the report uses, so it can never "
-             "change a result: the Overview is the agents_test equity curve against every baseline, the trade "
-             "journal and plan cards carry the citations, and the trace page replays each agent step. It is "
-             "the one place where a reviewer can check any number in the results tables end to end. Guru "
-             "returns at the end for the conclusions.")
+    notes(s, "Guru. Start here explains the system and points each question to a page. Run the desk runs the "
+             "agents live for a chosen day and shows every step; a day already run replays from the cache for "
+             "free. Explain a plan opens any plan down to its evidence, debate and Critic verdict, and Results "
+             "and Evaluation hold every number in the report. Guru returns at the end for the conclusions.")
 
 
 def s_results(prs):

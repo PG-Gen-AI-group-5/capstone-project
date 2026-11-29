@@ -20,6 +20,8 @@ from src.tracing.writer import load_traces
 CFG = Config.load()
 RUNS_DIR = CFG.data_dir / "runs"
 EVAL_DIR = CFG.root / "report" / "figures" / "eval"
+CONTRIBUTIONS = CFG.root / "report" / "contributions.csv"
+TRIAL_PREFIXES = ("gate", "smoke", "daily")     # trial runs never appear in a picker
 
 DATE_COLUMNS = ["trade_date", "published_at", "meeting_date", "date", "period_start", "announced_at",
                  "ingested_at"]
@@ -30,10 +32,11 @@ def run_path(run_id: str) -> Path:
 
 
 def run_names(kind: str = "agent") -> list[str]:
-    """Run ids under data/runs: agent runs (not baseline_*) or baseline_* runs."""
+    """Run ids under data/runs: agent runs (not baseline_*) or baseline_* runs. Trial runs are hidden."""
     if not RUNS_DIR.exists():
         return []
-    names = sorted(p.name for p in RUNS_DIR.iterdir() if p.is_dir())
+    names = sorted(p.name for p in RUNS_DIR.iterdir()
+                   if p.is_dir() and not p.name.startswith(TRIAL_PREFIXES))
     if kind == "baseline":
         return [n for n in names if n.startswith("baseline_")]
     return [n for n in names if not n.startswith("baseline_")]
@@ -125,8 +128,36 @@ def eval_csv(name: str) -> pd.DataFrame | None:
     return read_csv(EVAL_DIR / f"{name}.csv")
 
 
-def eval_pngs() -> list[Path]:
-    return sorted(EVAL_DIR.glob("*.png")) if EVAL_DIR.exists() else []
+def eval_png(name: str) -> Path | None:
+    path = EVAL_DIR / f"{name}.png"
+    return path if path.exists() else None
+
+
+def figure(name: str) -> Path | None:
+    path = CFG.root / "report" / "figures" / f"{name}.png"
+    return path if path.exists() else None
+
+
+@st.cache_data(show_spinner=False)
+def _rows(path: str, mtime: float) -> list[dict]:
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def results(run_id: str) -> list[dict]:
+    """The rows of data/runs/<run_id>/results.jsonl (one per analysed stock); [] when missing."""
+    path = run_path(run_id) / "results.jsonl"
+    if not path.exists():
+        return []
+    try:
+        return _rows(str(path), path.stat().st_mtime)
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"Could not read {path}: {exc}")
+        return []
+
+
+def contributions() -> pd.DataFrame | None:
+    """report/contributions.csv: who owns which part of the system."""
+    return read_csv(CONTRIBUTIONS)
 
 
 # ---------------------------------------------------------------- derived summaries
