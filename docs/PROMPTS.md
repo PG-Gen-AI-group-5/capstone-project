@@ -1,6 +1,6 @@
 # Prompt templates
 
-Copy-paste prompts for working on this project with the coding agent. the coding agent reads [AGENTS.md](../AGENTS.md) automatically, so these prompts leave out the project rules (the time rule, periods, prices, conventions). If you use another tool, paste AGENTS.md at the start of the chat.
+Copy-paste prompts for working on this project with a coding agent. Any agent that reads [AGENTS.md](../AGENTS.md) automatically gets the project rules (the time rule, periods, prices, conventions), so these prompts leave them out. If your tool doesn't read that file, paste AGENTS.md at the start of the chat.
 
 ## How to work with the agent
 
@@ -427,4 +427,4 @@ List the findings, most severe first, with file:line. Then go through each done-
 the evidence that it is met, or say why it isn't.
 ```
 
-the coding agent's `/code-review` command gives a second, general bug-finding pass.
+A second, general bug-finding pass from the reviewer's own tooling is a useful cross-check here.
