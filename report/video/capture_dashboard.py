@@ -1,19 +1,14 @@
-"""Record the dashboard scenes with Playwright and the installed Chrome (no `playwright install`).
-
-    .venv/bin/python report/video/capture_dashboard.py
-
-Starts nothing itself: run Streamlit first with
+"""Screen recording of the dashboard walkthrough, one continuous take (no audio, no captions).
 
     .venv/bin/streamlit run src/dashboard/app.py --server.headless true --server.port 8599
+    .venv/bin/python report/video/capture_dashboard.py      # -> report/video/build/dashboard_walkthrough.mp4
 
-Six scenes (a-f) are recorded as separate 1920x1080 WebM clips in report/video/build/clips/dash_<x>.webm.
-Each scene is its own browser context, so each gets its own video; a small cursor dot is drawn so the
-viewer can see what is being clicked.
+Pages in order: Overview, Trade plans, Agent trace, Trade journal, Event timeline, Calibration and ablation,
+Data status. Recorded at 1920x1080 with the installed Chrome; the cursor is highlighted so clicks are visible.
 """
 from __future__ import annotations
 
-import os
-import sys
+import subprocess
 from pathlib import Path
 
 from playwright.sync_api import Page, sync_playwright
@@ -186,6 +181,16 @@ def scene_eval(page: Page) -> None:
     pause(page, 3.0)
 
 
+def scene_journal(page: Page) -> None:
+    nav(page, "Trade journal")
+    select(page, "Run", "agents_test", settle=4.0)
+    pause(page, 5.0)
+    slow_scroll(page, 700, steps=10, wait=0.45)
+    pause(page, 5.0)
+    slow_scroll(page, -700, steps=6, wait=0.3)
+    pause(page, 1.5)
+
+
 def scene_status(page: Page) -> None:
     nav(page, "Data status")
     pause(page, 8.0)
@@ -197,6 +202,7 @@ SCENES = [
     ("dash_a_overview", scene_overview),
     ("dash_b_plans", scene_plans),
     ("dash_c_trace", scene_trace),
+    ("dash_c2_journal", scene_journal),
     ("dash_d_timeline", scene_timeline),
     ("dash_e_eval", scene_eval),
     ("dash_f_status", scene_status),
@@ -205,31 +211,30 @@ SCENES = [
 
 def main() -> int:
     CLIPS.mkdir(parents=True, exist_ok=True)
-    wanted = [a for a in sys.argv[1:] if not a.startswith("-")]
-    scenes = [(n, f) for n, f in SCENES if not wanted or n in wanted]
+    raw = CLIPS / "session"
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
-        for name, fn in scenes:
-            ctx = browser.new_context(viewport={"width": 1920, "height": 1080},
-                                      record_video_dir=str(CLIPS / name),
-                                      record_video_size={"width": 1920, "height": 1080})
-            page = ctx.new_page()
-            page.goto(URL, wait_until="domcontentloaded")
-            page.wait_for_selector('[data-testid="stSidebar"]', timeout=60000)
-            page.wait_for_timeout(5000)
-            page.evaluate(CURSOR_JS)
+        ctx = browser.new_context(viewport={"width": 1920, "height": 1080}, record_video_dir=str(raw),
+                                  record_video_size={"width": 1920, "height": 1080})
+        page = ctx.new_page()
+        page.goto(URL, wait_until="domcontentloaded")
+        page.wait_for_selector('[data-testid="stSidebar"]', timeout=60000)
+        page.wait_for_timeout(5000)
+        page.evaluate(CURSOR_JS)
+        for name, fn in SCENES:
             try:
                 fn(page)
-            except Exception as exc:  # noqa: BLE001  keep the clip even if one click misses
+            except Exception as exc:  # noqa: BLE001  keep recording even if one click misses
                 print(f"{name}: interaction warning: {exc}")
-            video = page.video
-            ctx.close()
-            out = CLIPS / f"{name}.webm"
-            if video:
-                produced = Path(video.path())
-                os.replace(produced, out)
-            print(f"{out.name}: {out.stat().st_size / 1024:.0f} kB")
+            print(f"{name}: done")
+        webm = Path(page.video.path())
+        ctx.close()
         browser.close()
+    out = BUILD / "dashboard_walkthrough.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "4", "-i", str(webm), "-an", "-c:v", "libx264",
+                    "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-r", "30",
+                    "-movflags", "+faststart", str(out)], check=True)
+    print(f"{out}: {out.stat().st_size / 1e6:.1f} MB")
     return 0
 
 

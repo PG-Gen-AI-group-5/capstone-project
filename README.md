@@ -22,8 +22,8 @@ Tasks and open items: [WORK_PLAN.md](WORK_PLAN.md).
 Submission files: [report/Agentic_Swing_Trade_Report.pdf](report/Agentic_Swing_Trade_Report.pdf) (report),
 [report/Agentic_Swing_Trade_Presentation.pptx](report/Agentic_Swing_Trade_Presentation.pptx) (slides),
 [docs/SUBMISSION.md](docs/SUBMISSION.md) (checklist).
-Walkthrough video (8 min, narrated; shared with the dataset): `<VIDEO_LINK>`. Rebuild it with
-`python report/video/capture_dashboard.py && python report/video/build_video.py` (narration in `report/video/narration.md`).
+Dashboard walkthrough (4-minute screen recording; shared with the dataset): `<VIDEO_LINK>`. Re-record it with
+`python report/video/capture_dashboard.py` while the dashboard runs on port 8599.
 
 ## 2. Prerequisites
 
