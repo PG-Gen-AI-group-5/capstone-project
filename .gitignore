@@ -17,3 +17,6 @@ data/*
 !data/lake/
 !data/ingest.sqlite
 !data/logs/
+
+# Office lock files
+~$*
