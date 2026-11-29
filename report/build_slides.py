@@ -196,8 +196,7 @@ def s_title(prs):
     bar.fill.fore_color.rgb = NAVY
     bar.line.fill.background()
     bar.shadow.inherit = False
-    names = ("Jithu Tagore   \u00b7   Sruthi Narayanan   \u00b7   Mridul Shan   \u00b7   "
-             "Reventh Noel   \u00b7   Rudresh Narwal   \u00b7   Guru Raghavendran")
+    names = "   \u00b7   ".join(r["member"] for r in csv.DictReader((REPORT / "contributions.csv").open()))
     textbox(s, MARGIN, 3.95, 11.9, 0.5, names, size=15, color=INK)
     textbox(s, MARGIN, 4.42, 11.9, 0.4, "30 November 2026", size=14, color=GREY)
     footer(s, 1)
@@ -216,15 +215,15 @@ def s_contrib(prs):
         "Sruthi Narayanan": "Collectors, point-in-time store, time rule, catalyst inputs",
         "Mridul Shan": "Hybrid retrieval, Retriever agent, citation checker, event memory",
         "Reventh Noel": "Bull and Bear debate, Forecaster, setups, trade-plan schema",
-        "Rudresh Narwal": "Price models, backtester with Indian costs, Critic, evaluation",
+        "Rudresh Narwal": "Agent pipeline integration, price models, backtester, Critic, evaluation",
         "Guru Raghavendran": "Dashboard, explanation study, report and slides",
     }
     for r in csv.DictReader((REPORT / "contributions.csv").open()):
         rows.append((r["member"], r["role"], owns[r["member"]]))
     table(s, rows, MARGIN, 1.72, CONTENT_W, [2.5, 3.1, 6.3], font=14, header_font=13, row_h=0.70, header_h=0.42)
     textbox(s, MARGIN, 6.42, CONTENT_W, 0.3,
-            "Run of talk: Jithu 1\u20134 \u00b7 Sruthi 5\u20136 \u00b7 Guru 7 \u00b7 Mridul 8, 15 \u00b7 "
-            "Reventh 9\u201310 \u00b7 Rudresh 11\u201314 \u00b7 Guru 16\u201317",
+            "Run of talk: Jithu 1\u20134 \u00b7 Sruthi 5, 9 \u00b7 Mridul 6, 14 \u00b7 Reventh 7, 15 \u00b7 "
+            "Rudresh 8, 11\u201313 \u00b7 Guru 10, 16\u201317",
             size=10, color=GREY)
     footer(s, 2)
     notes(s, "Jithu. Each person owns a package, a file and a check that proves it; the contribution table in "

@@ -4,10 +4,10 @@
 <div class="cover-rule"></div>
 <table class="cover-team">
 <tr><td>Jithu Tagore</td><td>Project lead and agent architecture</td></tr>
+<tr><td>Rudresh Narwal</td><td>Modelling, evaluation and agent integration lead</td></tr>
 <tr><td>Sruthi Narayanan</td><td>Data engineering lead</td></tr>
 <tr><td>Mridul Shan</td><td>Retrieval lead</td></tr>
 <tr><td>Reventh Noel</td><td>Analysis and forecasting lead</td></tr>
-<tr><td>Rudresh Narwal</td><td>Modelling and evaluation lead</td></tr>
 <tr><td>Guru Raghavendran</td><td>Dashboard and report lead</td></tr>
 </table>
 <div class="cover-date">30 November 2026</div>
