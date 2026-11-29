@@ -20,3 +20,6 @@ data/*
 
 # Office lock files
 ~$*
+
+# Video build outputs (walkthrough narration, clips, final MP4)
+report/video/build/
